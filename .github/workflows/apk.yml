@@ -63,7 +63,9 @@ jobs:
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | tail -1)
           $AAPT dump permissions $APK | tee perms.txt
-          if grep -Eq "INTERNET|STORAGE|CAMERA|CONTACTS|RECORD_AUDIO|SMS|PHONE" perms.txt; then echo "PERMISO NO PERMITIDO"; exit 1; fi
+          # INTERNET solo para la telemetria al software de mecanica (la CSP limita el destino a mecanica.bsynk.com)
+          if grep -Eq "STORAGE|CAMERA|CONTACTS|RECORD_AUDIO|SMS|PHONE" perms.txt; then echo "PERMISO NO PERMITIDO"; exit 1; fi
+          grep -q "connect-src 'self' blob: https://mecanica.bsynk.com;" dist/index.html || { echo "CSP de red distinta de la esperada"; exit 1; }
           cp $APK S10Diag.apk
       - uses: softprops/action-gh-release@v2
         with:
