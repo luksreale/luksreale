@@ -1,7 +1,7 @@
 name: Compilar APK
 on:
   push:
-    branches: [main]
+    branches: [main, feat/telemetria-mecanica]
   workflow_dispatch:
 permissions:
   contents: write
