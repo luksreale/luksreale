@@ -103,7 +103,7 @@ const SIDE = `
 
 const cell = (id, label, unit) => `<div class="tb-cell" id="tb_${id}"><small>${label}</small><b id="tb_${id}_v">–</b><i>${unit}</i><span class="tb-bar"><span id="tb_${id}_b"></span></span></div>`;
 
-function html(conMapa, conEntorno, foto) {
+function html(conMapa, conEntorno, foto, fotoAtras) {
   return `
 <section class="tb-left">
   <div class="tb-st"><span class="tb-mil" id="tb_mil" hidden title="Testigo de motor">${ic('mil')}</span><span class="tb-sp"></span><span class="tb-link" id="tb_link"><i></i><em id="tb_linkt">ELM327</em></span></div>
@@ -118,7 +118,7 @@ function html(conMapa, conEntorno, foto) {
     <span id="tb_t2">${ic('turbo')}<b id="tb_bq">–</b><i>bar</i></span>
     <span id="tb_t3">${ic('volt')}<b id="tb_vq">–</b><i>V</i></span>
   </div>
-  <div class="tb-scene">${REAR}<div class="tb-rpm"><b id="tb_rpm">–</b> rpm</div></div>
+  <div class="tb-scene"><div class="tb-rearbox${fotoAtras ? ' foto' : ''}">${REAR}${fotoAtras ? `<img class="tb-rearimg" src="${fotoAtras}" alt="">` : ''}</div><div class="tb-rpm"><b id="tb_rpm">–</b> rpm</div></div>
   <div class="tb-alerts" id="tb_alerts" aria-live="polite"></div>
 </section>
 <section class="tb-main" id="tb_view" data-v="map">
@@ -193,14 +193,14 @@ export function alertas(trip, u, ev) {
 }
 
 // opts: tankL (numero o funcion), fuel(trip) -> { l100 }, onStop, label, sim, onVista(v)
-//       foto: imagen de la camioneta para la ficha (si no, va el dibujo).
+//       foto: imagen de la camioneta para la ficha; fotoAtras: vista de atras del panel izquierdo (si no, van los dibujos).
 //       onAjustes: muestra el engranaje (conexion y configuracion).
 //       mapa: true deja lugar a un mapa (tb.mapSlot); entorno: true suma sensores y camara (tb.camSlot).
 // trip.marcha ('P','R','N','D') es opcional: si no viene, se marca D cuando la camioneta se mueve.
 export function createTablero(root, opts = {}) {
   const tankL = () => (typeof opts.tankL === 'function' ? opts.tankL() : opts.tankL) || TANK_DEF;
   root.classList.add('tb');
-  root.innerHTML = html(!!opts.mapa, !!opts.entorno, opts.foto);
+  root.innerHTML = html(!!opts.mapa, !!opts.entorno, opts.foto, opts.fotoAtras);
   const $ = (id) => root.querySelector('#' + id);
   $('tb_stop').onclick = () => opts.onStop && opts.onStop();
   $('tb_stop').hidden = true; // se muestra mientras se graba un viaje (setGrabando)
