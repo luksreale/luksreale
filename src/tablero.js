@@ -124,16 +124,18 @@ function html(conMapa, conEntorno, foto, fotoAtras) {
 <section class="tb-main" id="tb_view" data-v="map">
   <div class="tb-mapslot" id="tb_mapslot"></div>
   <div class="tb-top"><span id="tb_amb"></span><span class="tb-clock" id="tb_clock">–</span></div>
+  <div class="tb-gauges" id="tb_gauges">
+    ${cell('temp', 'Motor', '°C')}${cell('boost', 'Turbo', 'bar')}${cell('rail', 'Rail', 'bar')}
+    ${cell('volt', 'Tensión', 'V')}${cell('fuel', 'Gasoil', '%')}${cell('load', 'Demanda', '%')}
+  </div>
   <div class="tb-card tb-vcard" id="tb_vcard">
     <button class="tb-x" type="button" data-v="map" aria-label="Cerrar">${ic('x')}</button>
     <h2>S10 <span>High Country · 2.8 turbo diésel</span></h2>
     ${foto ? `<div class="tb-photo"><img src="${foto}" alt="">
       <span class="tb-hs" data-z="motor" style="left:29%;top:40%"></span><span class="tb-hs" data-z="turbo" style="left:38%;top:55%"></span>
-      <span class="tb-hs" data-z="bateria" style="left:17%;top:42%"></span><span class="tb-hs" data-z="tanque" style="left:84%;top:58%"></span></div>` : SIDE}
-    <div class="tb-grid">
-      ${cell('temp', 'Motor', '°C')}${cell('boost', 'Turbo', 'bar')}${cell('rail', 'Rail', 'bar')}
-      ${cell('volt', 'Tensión', 'V')}${cell('fuel', 'Gasoil', '%')}${cell('load', 'Demanda', '%')}
-    </div>
+      <span class="tb-hs" data-z="bateria" style="left:17%;top:42%"></span><span class="tb-hs" data-z="tanque" style="left:84%;top:58%"></span>
+      <span class="tb-hs" data-z="puerta" style="left:58%;top:47%"></span><span class="tb-hs" data-z="luz" style="left:56%;top:24%"></span></div>` : SIDE}
+    <div class="tb-evs" id="tb_evs"></div>
     <div class="tb-codes" id="tb_codes"></div>
     <p class="tb-note" id="tb_note"></p>
   </div>
@@ -218,7 +220,7 @@ export function createTablero(root, opts = {}) {
     root.querySelectorAll('.tb-dock button[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
     if (opts.onVista) opts.onVista(v);
   };
-  root.querySelectorAll('[data-v]').forEach((b) => { if (b.tagName === 'BUTTON') b.onclick = () => setVista(b.dataset.v === $('tb_view').dataset.v && b.dataset.v !== 'map' ? 'map' : b.dataset.v); });
+  root.querySelectorAll('[data-v]').forEach((b) => { if (b.tagName === 'BUTTON') b.onclick = () => { porEvento = false; setVista(b.dataset.v === $('tb_view').dataset.v && b.dataset.v !== 'map' ? 'map' : b.dataset.v); }; });
   setVista(opts.mapa ? 'map' : 'veh');
 
   const nivel = (d) => (d == null ? -1 : d < 0.4 ? 3 : d < 0.8 ? 2 : d < 1.5 ? 1 : 0);
@@ -305,6 +307,7 @@ export function createTablero(root, opts = {}) {
     const sev = {};
     for (const [l, z] of al) if (sev[z] !== 'bad') sev[z] = l;
     root.querySelectorAll('.tb-hs').forEach((x) => { x.classList.toggle('warn', sev[x.dataset.z] === 'warn'); x.classList.toggle('bad', sev[x.dataset.z] === 'bad'); });
+    pintarEventos(); avisarNuevas(al);
     const chips = (list) => list.map(([l, , t]) => `<div class="tb-a ${l}"><i></i>${esc(t)}</div>`).join('');
     $('tb_alerts').innerHTML = chips(al.slice(0, 2)) + (al.length > 2 ? `<div class="tb-more">y ${al.length - 2} más en la ficha de la camioneta</div>` : '');
     $('tb_codes').innerHTML = al.length ? chips(al) : '<div class="tb-a ok"><i></i>Sin alertas ni códigos</div>';
@@ -315,11 +318,39 @@ export function createTablero(root, opts = {}) {
     ].filter(Boolean).join(' · ');
   }
 
+  // Eventos de la camioneta: la ficha con la foto se abre sola y se cierra cuando terminan.
+  // El ELM327 lee solo el motor (OBD-II); puertas, luz interior y sensores de estacionamiento
+  // van por la red de carroceria y necesitan otro adaptador (ESP32 con CAN). Queda listo para eso.
+  const EVT = { puerta: ['bad', 'puerta', 'Puerta abierta'], porton: ['warn', 'tanque', 'Portón de la caja abierto'],
+    luz: ['warn', 'luz', 'Luz interior encendida'], estacionar: ['warn', 'tanque', 'Maniobra de estacionamiento'] };
+  const evOn = new Map(); let porEvento = false; const vistos = new Set();
+  const pintarEventos = () => {
+    $('tb_evs').innerHTML = [...evOn.values()].map(([l, , t]) => `<div class="tb-a ${l}"><i></i>${esc(t)}</div>`).join('');
+    root.querySelectorAll('.tb-hs').forEach((x) => {
+      if (x.dataset.z === 'puerta' || x.dataset.z === 'luz') x.classList.remove('warn', 'bad');
+      const e = [...evOn.values()].find((v) => v[1] === x.dataset.z); if (e) x.classList.add(e[0]);
+    });
+  };
+  const evento = (tipo, on = true, texto) => {
+    const base = EVT[tipo] || ['warn', 'motor', tipo];
+    if (on) evOn.set(tipo, texto ? [base[0], base[1], texto] : base); else evOn.delete(tipo);
+    pintarEventos();
+    const v = $('tb_view').dataset.v;
+    if (evOn.size) {
+      if (tipo === 'estacionar' && on && opts.entorno) { setVista('park'); porEvento = true; return; }
+      if (v !== 'veh' && v !== 'park') { setVista('veh'); porEvento = true; }
+    } else if (porEvento && opts.mapa) { setVista('map'); porEvento = false; }
+  };
+  // un codigo de falla o alerta grave nueva tambien abre la ficha (una vez por alerta)
+  const avisarNuevas = (al) => {
+    for (const [l, , t] of al) if (l === 'bad' && !vistos.has(t)) { vistos.add(t); if ($('tb_view').dataset.v === 'map') { setVista('veh'); porEvento = true; } }
+  };
+
   return {
-    update, setVista, setProximidad,
+    update, setVista, setProximidad, evento,
     // velocidad del GPS: se usa solo si el ELM327 no mando velocidad en los ultimos 3 s
     velGps(kmh) { if (Date.now() - obdT > 3000) target.spd = Math.round(kmh); },
-    reset() { obdT = 0; target.spd = null; update({ inicio: new Date().toISOString(), km: 0, eventos: [], ultimo: {} }); },
+    reset() { obdT = 0; vistos.clear(); target.spd = null; update({ inicio: new Date().toISOString(), km: 0, eventos: [], ultimo: {} }); },
     setGrabando(on) { $('tb_stop').hidden = !on || !opts.onStop; },
     mapSlot: $('tb_mapslot'), camSlot: $('tb_camslot'),
     setCamara(texto) { $('tb_camt').textContent = texto; },

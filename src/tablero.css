@@ -112,9 +112,15 @@
 .tb-hs.bad circle{stroke:var(--k-bad);fill:rgba(229,72,77,.18)}.tb-hs.bad circle.c{fill:var(--k-bad)}
 .tb-hs.bad circle:first-child,.tb-hs.warn circle:first-child{animation:tbpulse 1.8s ease-out infinite;transform-box:fill-box;transform-origin:center}
 @keyframes tbpulse{0%{transform:scale(.7);opacity:1}100%{transform:scale(1.9);opacity:0}}
-.tb-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--k-line);border-radius:12px;overflow:hidden;text-align:left}
-.tb-cell{background:var(--k-c);padding:10px 12px}
-.tb-cell b{font-size:21px}
+.tb-gauges{position:absolute;z-index:4;left:12px;right:12px;bottom:26px;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;pointer-events:none}
+.tb-cell{padding:8px 11px 9px;text-align:left;background:rgba(18,20,23,.58);border:1px solid rgba(255,255,255,.07);border-radius:12px;
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);box-shadow:0 6px 18px rgba(0,0,0,.28)}
+.tb-cell small{display:block;font-size:12px;color:var(--k-mut)}
+.tb-cell b{font-size:20px;font-weight:500}
+.tb-cell i{font-style:normal;font-size:12px;color:var(--k-mut);margin-left:3px}
+.tb-main[data-v=veh] .tb-gauges,.tb-main[data-v=park] .tb-gauges{opacity:.35}
+.tb-evs{display:grid;gap:7px;margin-top:10px;text-align:left}
+.tb-evs:empty{display:none}
 .tb-cell.warn b{color:var(--k-warn)}.tb-cell.bad b{color:var(--k-bad)}
 .tb-bar{display:block;height:3px;margin-top:6px;border-radius:2px;background:#2a2d32;overflow:hidden}
 .tb-bar span{display:block;height:100%;width:0;background:var(--k-mut);transition:width .45s}
@@ -150,6 +156,7 @@
   .tb-left{margin-right:10px}
   .tb-rearbox{max-height:22vh}
   .tb-pcard{grid-template-columns:1fr}
+  .tb-gauges{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 }
 @media (prefers-reduced-motion:reduce){.tb *{animation:none!important;transition:none!important}}
 
@@ -163,7 +170,7 @@
 .mp-ctl button[hidden]{display:none}
 .tb .mp-ctl svg{width:20px;height:20px;fill:#c9ccd1;stroke:#c9ccd1;stroke-width:1.5}
 .tb .mp-ctl button.on svg{fill:#3e8bff;stroke:#3e8bff}
-.mp-attr{position:absolute;z-index:3;left:14px;bottom:8px;font-size:11px;color:#6c7178}
+.mp-attr{position:absolute;z-index:3;left:14px;bottom:6px;font-size:11px;color:#6c7178}
 .mp-me{width:40px;height:40px}
 .tb .mp-me svg{width:40px;height:40px;fill:#e5484d;stroke:#fff;stroke-width:2.5;stroke-linejoin:round;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
 
