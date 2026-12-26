@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b0f12">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:; child-src blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: https://mecanica.bsynk.com; worker-src 'self' blob:; child-src blob:">
 <title>S10 Diag</title>
 <link rel="stylesheet" href="./src/style.css">
 </head>
@@ -95,6 +95,17 @@
       <button id="bTrips" class="btn secondary">Copiar registros</button>
       <button id="bClr" class="btn ghost danger-t">Borrar</button>
     </div>
+  </section>
+
+  <section id="tlm" class="card">
+    <div class="sec-h"><svg viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.5 4.3 4.3 0 0 0 7 18z"/><path d="M12 15V9m-2.5 2.5L12 9l2.5 2.5"/></svg><h3>Telemetría al software de mecánica</h3></div>
+    <label class="chk"><input id="tlmOn" type="checkbox"> Enviar recorridos, velocidad y datos del motor</label>
+    <div class="field"><label for="tlmTok">Token del vehículo</label><input id="tlmTok" type="password" placeholder="tlm_..." autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+    <div class="row">
+      <button id="bTlmOk" class="btn primary">Guardar</button>
+      <button id="bTlmYa" class="btn secondary">Enviar ahora</button>
+    </div>
+    <p id="tlmSt" class="tlm-st"></p>
   </section>
 
   <p class="foot"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg><span>Solo lectura: no borra códigos ni modifica nada en la camioneta.</span></p>

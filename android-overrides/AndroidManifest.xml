@@ -2,8 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- SEGURIDAD: la app no usa internet. Se quita el permiso aunque una libreria lo pida. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- Internet: solo para la telemetria al software de mecanica (https://mecanica.bsynk.com,
+         unico destino permitido por la CSP de index.html). Apagada hasta cargar el token. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Bluetooth: Android 12+ solo pide "Dispositivos cercanos", sin ubicacion -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />

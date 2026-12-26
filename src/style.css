@@ -155,6 +155,12 @@ pre{white-space:pre-wrap;word-break:break-word;margin:0;padding:0 16px 16px;font
 .inp-u input{padding-right:70px;-moz-appearance:textfield}
 .inp-u input::-webkit-inner-spin-button,.inp-u input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 
+/* ---- telemetria */
+#tlm{display:grid;gap:12px}
+.chk{display:flex;gap:10px;align-items:center;font-size:15px}
+.chk input{width:22px;height:22px;padding:0;accent-color:var(--ac);flex:none}
+.tlm-st{color:var(--mut);font-size:13px;margin:0}.tlm-st.mal{color:var(--bad, #ff6b6b)}
+
 .foot{display:flex;gap:8px;align-items:center;justify-content:center;color:var(--dim);font-size:12px;text-align:center;margin:18px 8px 8px}
 .foot svg{width:16px;height:16px;color:var(--ok)}
 

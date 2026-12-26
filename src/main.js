@@ -6,13 +6,14 @@ import { TripLogger, listTrips, clearTrips, tripsText, tripsCsv, analyzeGm, fuel
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { createTablero } from './tablero.js';
+import { crearTelemetria } from './telemetria.js';
 import { crearMapa } from './mapa.js';
 import fotoS10 from './assets/s10.png';
 import fotoS10Atras from './assets/s10-atras.png';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.7';
+const VERSION = '0.9.8';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
@@ -291,6 +292,27 @@ function fuelNow(t) {
   const f = fuelSummary([...savedTrips.filter((x) => x.id !== t.id), t], tankL());
   return { l100: f.km_medidos >= 50 && f.litros > 0 ? f.litros / f.km_medidos * 100 : null };
 }
+// ---- Telemetria al software de mecanica (opcional, apagada hasta cargar el token)
+const tlm = crearTelemetria({ version: VERSION, onEstado: pintarTlm });
+function pintarTlm(s) {
+  const el = $('tlmSt'); if (!el) return;
+  const ult = s.ultimoEnvio ? new Date(s.ultimoEnvio).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : 'nunca';
+  el.textContent = !s.activa ? 'Apagada: no se guarda ni se envía nada.'
+    : `${s.enviando ? 'Enviando… ' : ''}${s.pendientes.toLocaleString('es-AR')} datos por enviar · último envío: ${ult}${s.error ? ' · ' + s.error : ''}`;
+  el.classList.toggle('mal', !!s.error);
+}
+{
+  const s = tlm.estado(); $('tlmOn').checked = s.activa; if (s.token) $('tlmTok').placeholder = s.token.slice(0, 8) + '… (guardado)';
+  $('bTlmOk').onclick = () => {
+    const tok = $('tlmTok').value.trim();
+    tlm.configurar({ activa: $('tlmOn').checked, ...(tok ? { token: tok } : {}) });
+    if (tok) { $('tlmTok').value = ''; $('tlmTok').placeholder = tok.slice(0, 8) + '… (guardado)'; }
+    prog($('tlmOn').checked ? 'Telemetría activada.' : 'Telemetría apagada.');
+  };
+  $('bTlmYa').onclick = () => tlm.enviar();
+  pintarTlm(s);
+}
+
 // La app abre directo en el tablero (en cero hasta conectar). El engranaje abre la conexion y los ajustes.
 let tb = null;
 const abrirAjustes = (on) => { $('cfg').hidden = !on; };
@@ -299,7 +321,8 @@ function nuevoTablero() {
     onStop: () => { stopLive = true; if (trip) trip.stop = true; } });
   tb.setLink('Desconectado', false);
   // navegador a la derecha: mapa de Misiones dentro de la app + GPS de la tablet
-  crearMapa(tb.mapSlot, { onVelocidad: (v) => tb.velGps(v) });
+  // (cada posicion tambien va a la telemetria, si esta activada)
+  crearMapa(tb.mapSlot, { onVelocidad: (v) => tb.velGps(v), onPosicion: (c, ts) => tlm.posicion(c, ts) });
 }
 nuevoTablero();
 $('bBack').onclick = () => abrirAjustes(false);
@@ -310,7 +333,7 @@ async function startTrip() {
   await keepAwake(true);
   await refreshTrips();
   tb.setGrabando(true);
-  trip = new TripLogger(diag, (t, ev) => tb.update(t, ev), { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
+  trip = new TripLogger(diag, (t, ev) => { tb.update(t, ev); tlm.obd(t, ev); }, { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
     varPrev: (() => { try { return JSON.parse(store.get('xvar') || '[]'); } catch { return []; } })() });
   $('bStop').onclick = () => { stopLive = true; if (trip) trip.stop = true; };
   prog('Grabando viaje: dejá la app abierta, en pantalla y con cargador. Tocá Detener al llegar.');
@@ -321,6 +344,7 @@ async function startTrip() {
   await keepAwake(false);
   tb.setGrabando(false);
   trip = null; showStop(false); $('bStop').onclick = () => { stopLive = true; };
+  tlm.finViaje(); tlm.enviar();
   lock(false); refreshTrips();
   if (!link) { tb.reset(); tb.setLink('Desconectado', false); } // desconectado: el tablero vuelve a cero
 }

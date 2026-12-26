@@ -43,7 +43,7 @@ const hora = (s) => new Date(Date.now() + s * 1000).toLocaleTimeString('es-AR', 
 const dicho = (m, falta) => (m.tipo === 'fin' ? 'Llegaste a destino' : (falta ? `En ${fmtD(falta).replace(' m', ' metros').replace(' km', ' kilómetros')}, ` : '') + m.texto.charAt(0).toLowerCase() + m.texto.slice(1));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export function crearMapa(el, { onVelocidad } = {}) {
+export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
   el.innerHTML = `<div class="mp-map"></div>
   <div class="mp-card" id="mp_card"><b id="mp_calle">Buscando GPS…</b><span id="mp_sub">Activá la ubicación de la tablet</span></div>
   <div class="mp-nav" id="mp_nav" hidden>
@@ -141,6 +141,7 @@ export function crearMapa(el, { onVelocidad } = {}) {
     }
     last = ll; vel = v ?? 0; prec = c.accuracy ?? 99;
     if (onVelocidad && v != null) onVelocidad(v);
+    if (onPosicion) onPosicion(c, p.timestamp || Date.now());
     mover(ll, false);
     if (navegando) guiar(ll);
   }
