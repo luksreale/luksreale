@@ -188,3 +188,9 @@ body.dash #acts,body.dash #out,body.dash #trips,body.dash .foot{display:none}
 @keyframes pulse{50%{opacity:.75}}
 .dnote{color:var(--mut);font-size:12px;text-align:center;margin:10px 0 0}
 #trips .row{flex-wrap:wrap}#trips .row>*{flex:1 1 40%}
+
+/* ---- tablero de inicio + ajustes encima */
+#cfg{position:fixed;inset:0;z-index:60;overflow-y:auto;background:var(--bg)}
+.back{display:grid;place-items:center;width:44px;height:44px;margin-left:-8px;border:0;border-radius:12px;background:transparent;color:var(--tx)}
+.back svg{width:24px;height:24px}
+.top{justify-content:flex-start}.top .pill{margin-left:auto}

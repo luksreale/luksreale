@@ -128,6 +128,7 @@
 .tb-dock>button{width:56px;height:48px;display:grid;place-items:center;border:0;border-radius:10px;background:transparent;color:var(--k-mut)}
 .tb-dock .ic{width:26px;height:26px}
 .tb-dock>button[aria-pressed=true]{color:var(--k-ac)}
+.tb-dock>.tb-cfg{color:var(--k-ink)}
 .tb-trip{flex:1;display:flex;justify-content:center;gap:clamp(16px,3vw,36px);color:var(--k-mut);font-size:14px}
 .tb-trip b{color:var(--k-ink);font-size:17px}
 .tb-dock>.tb-stop{width:auto;display:flex;align-items:center;gap:8px;padding:0 16px;color:var(--k-ink);background:#1b1d21}

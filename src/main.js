@@ -9,7 +9,7 @@ import { createTablero } from './tablero.js';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.0';
+const VERSION = '0.9.1';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
@@ -155,6 +155,7 @@ $('bScan').onclick = async () => {
 };
 
 $('bConn').onclick = async () => {
+  let conectado = false;
   const mac = $('mac').value.trim().toUpperCase();
   if (!MAC_RE.test(mac)) return prog('MAC inválida.');
   try {
@@ -168,7 +169,7 @@ $('bConn').onclick = async () => {
     await diag.supported();
     try { await diag.info(); } catch {}
     $('veh').innerHTML = vehicleCard(diag.r);
-    setStatus('Conectado');
+    setStatus('Conectado'); tb.setLink('ELM327', true); conectado = true;
     $('conn').hidden = true; $('acts').hidden = false;
     prog('');
   } catch (e) {
@@ -179,6 +180,7 @@ $('bConn').onclick = async () => {
     setStatus('Desconectado');
   }
   finally { lock(false); }
+  if (conectado) { abrirAjustes(false); startTrip(); }
 };
 
 $('bFull').onclick = async () => {
@@ -251,9 +253,10 @@ $('b5v').onclick = () => live(LIVE_5V, 'Sensores 5V');
 $('bStop').onclick = () => { stopLive = true; };
 
 $('bDisc').onclick = async () => {
-  stopLive = true;
+  stopLive = true; if (trip) trip.stop = true;
   try { if (link) await link.close(); } catch {}
   link = null; $('acts').hidden = true; $('conn').hidden = false; $('live').hidden = true; $('out').hidden = true; showStop(false); setStatus('Desconectado'); prog('');
+  if (!trip) nuevoTablero();
 };
 
 async function copy(text) {
@@ -284,14 +287,24 @@ function fuelNow(t) {
   const f = fuelSummary([...savedTrips.filter((x) => x.id !== t.id), t], tankL());
   return { l100: f.km_medidos >= 50 && f.litros > 0 ? f.litros / f.km_medidos * 100 : null };
 }
-$('bTrip').onclick = async () => {
-  if (busy) return; lock(true); stopLive = false;
+// La app abre directo en el tablero (en cero hasta conectar). El engranaje abre la conexion y los ajustes.
+let tb = null;
+const abrirAjustes = (on) => { $('cfg').hidden = !on; };
+function nuevoTablero() {
+  if (tb) tb.destroy();
+  tb = createTablero($('dash'), { tankL, fuel: fuelNow, onAjustes: () => abrirAjustes(true),
+    onStop: () => { stopLive = true; if (trip) trip.stop = true; } });
+  tb.setLink(link ? 'ELM327' : 'Desconectado', !!link);
+}
+nuevoTablero();
+$('bBack').onclick = () => abrirAjustes(false);
+
+// Registro de viaje: lee el ELM327 y alimenta el tablero. Arranca solo al conectar.
+async function startTrip() {
+  if (busy || !diag) return; lock(true); stopLive = false;
   await keepAwake(true);
   await refreshTrips();
-  document.body.classList.add('dash');
-  $('live').hidden = false; $('out').hidden = true;
-  const tb = createTablero($('live'), { tankL, fuel: fuelNow, onStop: () => { stopLive = true; if (trip) trip.stop = true; } });
-  try { await screen.orientation?.lock?.('landscape'); } catch {}
+  tb.setGrabando(true);
   trip = new TripLogger(diag, (t, ev) => tb.update(t, ev), { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
     varPrev: (() => { try { return JSON.parse(store.get('xvar') || '[]'); } catch { return []; } })() });
   $('bStop').onclick = () => { stopLive = true; if (trip) trip.stop = true; };
@@ -301,11 +314,12 @@ $('bTrip').onclick = async () => {
     prog(`Viaje guardado: ${fmt(t.km, 1)} km, ${t.duracion_min} min, ${t.eventos.length} eventos.`); }
   catch (e) { prog('Error en registro (lo grabado hasta ahora quedó guardado): ' + e.message); }
   await keepAwake(false);
-  tb.destroy(); try { screen.orientation?.unlock?.(); } catch {}
-  document.body.classList.remove('dash'); $('live').hidden = true;
+  tb.setGrabando(false);
   trip = null; showStop(false); $('bStop').onclick = () => { stopLive = true; };
   lock(false); refreshTrips();
-};
+  if (!link) nuevoTablero(); // desconectado: el tablero vuelve a cero
+}
+$('bTrip').onclick = () => { abrirAjustes(false); if (!trip) startTrip(); };
 
 $('bTrips').onclick = async () => {
   try { const t = await listTrips(); if (!t.length) return prog('No hay viajes guardados.'); await copy(tripsText(t, tankL())); } catch (e) { prog('Error leyendo registros: ' + e.message); }

@@ -9,7 +9,10 @@
 <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
+<div id="dash"></div>
+<div id="cfg" hidden>
 <header class="top">
+  <button id="bBack" class="back" type="button" aria-label="Volver al tablero"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
   <div class="brand">
     <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/><circle cx="12" cy="15" r="1.6" class="fill"/></svg></span>
     <div><b>S10 Diag</b><small>Duramax 2.8 · OBD-II</small></div>
@@ -46,7 +49,7 @@
     <div class="grid">
       <button id="bTrip" class="act feature">
         <span class="ic"><svg viewBox="0 0 24 24"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/></svg></span>
-        <b>Tablero</b><small>Instrumentos en vivo y registro de viaje</small>
+        <b>Tablero</b><small>Volver al tablero y grabar el viaje</small>
       </button>
       <button id="bFull" class="act">
         <span class="ic"><svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h4"/></svg></span>
@@ -99,6 +102,7 @@
 
 <button id="bStop" class="btn danger fab" hidden><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>Detener</button>
 
+</div>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

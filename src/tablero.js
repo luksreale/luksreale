@@ -34,6 +34,7 @@ const IC = {
   volt: '<rect x="4" y="7" width="16" height="12" rx="1.5"/><path d="M8 7V5M16 7V5M7.5 12.5h3M14 12.5h3M15.5 11v3"/>',
   mil: '<path d="M5 9h2V7h6l2 2h2v2h2v-2h1v7h-1v-2h-2v3h-3l-2 2H8l-1-2H5z" fill="currentColor" stroke="none"/>',
   link: '<path d="M7 8l10 8-5 4V4l5 4L7 16"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
@@ -135,6 +136,7 @@ function html(conMapa, conEntorno) {
   </div>
 </section>
 <nav class="tb-dock">
+  <button type="button" class="tb-cfg" id="tb_cfg" aria-label="Conexión y ajustes">${ic('gear')}</button>
   <button type="button" data-v="veh" aria-label="Vehículo">${ic('truck')}</button>
   ${conMapa ? `<button type="button" data-v="map" aria-label="Mapa">${ic('nav')}</button>` : ''}
   ${conEntorno ? `<button type="button" data-v="park" aria-label="Entorno">${ic('cam')}</button>` : ''}
@@ -183,6 +185,7 @@ export function alertas(trip, u, ev) {
 }
 
 // opts: tankL (numero o funcion), fuel(trip) -> { l100 }, onStop, label, sim, onVista(v)
+//       onAjustes: muestra el engranaje (conexion y configuracion).
 //       mapa: true deja lugar a un mapa (tb.mapSlot); entorno: true suma sensores y camara (tb.camSlot).
 // trip.marcha ('P','R','N','D') es opcional: si no viene, se marca D cuando la camioneta se mueve.
 export function createTablero(root, opts = {}) {
@@ -191,7 +194,10 @@ export function createTablero(root, opts = {}) {
   root.innerHTML = html(!!opts.mapa, !!opts.entorno);
   const $ = (id) => root.querySelector('#' + id);
   $('tb_stop').onclick = () => opts.onStop && opts.onStop();
-  $('tb_stop').hidden = !opts.onStop;
+  $('tb_stop').hidden = true; // se muestra mientras se graba un viaje (setGrabando)
+  $('tb_cfg').onclick = () => opts.onAjustes && opts.onAjustes();
+  $('tb_cfg').hidden = !opts.onAjustes;
+  $('tb_codes').innerHTML = `<div class="tb-a"><i></i>${opts.onAjustes ? 'Tocá el engranaje para conectar el ELM327' : 'Esperando datos'}</div>`;
   $('tb_linkt').textContent = opts.label || 'ELM327';
   root.classList.toggle('sim', !!opts.sim);
   root.classList.toggle('nomap', !opts.mapa);
@@ -301,6 +307,7 @@ export function createTablero(root, opts = {}) {
 
   return {
     update, setVista, setProximidad,
+    setGrabando(on) { $('tb_stop').hidden = !on || !opts.onStop; },
     mapSlot: $('tb_mapslot'), camSlot: $('tb_camslot'),
     setCamara(texto) { $('tb_camt').textContent = texto; },
     setLink(text, ok = true) { $('tb_linkt').textContent = text; $('tb_link').classList.toggle('off', !ok); },
