@@ -1,0 +1,348 @@
+// Tablero digital S10 Diag, estilo pantalla de auto electrico: minimalista, oscuro, para tablet horizontal.
+// Modulo sin dependencias: lo usa main.js con los datos de TripLogger, o el simulador
+// cuando no hay ELM327. Solo dibuja: no habla con el adaptador.
+//
+//   const tb = createTablero(el, { tankL: 76, fuel: () => ({ l100, km }), onStop });
+//   tb.update(trip, motivoEvento);   // trip = objeto de TripLogger (trip.ultimo = {pid: valor})
+//   tb.destroy();
+
+const RPM_MAX = 4500, RPM_RED = 4000;
+const TANK_DEF = 76;
+
+
+// Descripciones SAE de los codigos que mas aparecen en un diesel common rail.
+const DTC = {
+  P0087: 'Presión de rail baja', P0088: 'Presión de rail alta', P0101: 'Caudalímetro MAF fuera de rango',
+  P0117: 'Sensor de temperatura de motor, señal baja', P0118: 'Sensor de temperatura de motor, señal alta',
+  P0234: 'Sobrepresión del turbo', P0299: 'Turbo con poca presión', P0401: 'Flujo de EGR insuficiente',
+  P0562: 'Tensión del sistema baja', P0641: 'Referencia 5 V del sensor A', P0651: 'Referencia 5 V del sensor B',
+  P0697: 'Referencia 5 V del sensor C', P06A6: 'Referencia 5 V del sensor D',
+  P2002: 'Filtro de partículas con baja eficiencia', P2463: 'Filtro de partículas con mucho hollín',
+};
+
+const fmt = (v, d = 0) => (v == null || !Number.isFinite(v) ? '–' : v.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d }));
+export const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// Iconos de linea simples (24x24)
+const IC = {
+  truck: '<path d="M2 15V9.5L4.5 6H11v4h9.5l1.5 3v2h-2"/><path d="M11 6v9H7"/><circle cx="5.5" cy="16" r="2"/><circle cx="17.5" cy="16" r="2"/><path d="M15 15H9"/>',
+  nav: '<path d="M4 11l16-7-7 16-2-7z"/>',
+  cam: '<path d="M3 8h4l2-2.5h6L17 8h4v11H3z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  temp: '<path d="M12 3v11"/><circle cx="12" cy="17.5" r="3"/><path d="M15 6h3M15 9h3M15 12h2"/>',
+  turbo: '<circle cx="12" cy="12" r="8"/><path d="M12 12l4.5-4.5M12 4v2M4 12h2M18 12h2"/>',
+  volt: '<rect x="4" y="7" width="16" height="12" rx="1.5"/><path d="M8 7V5M16 7V5M7.5 12.5h3M14 12.5h3M15.5 11v3"/>',
+  mil: '<path d="M5 9h2V7h6l2 2h2v2h2v-2h1v7h-1v-2h-2v3h-3l-2 2H8l-1-2H5z" fill="currentColor" stroke="none"/>',
+  link: '<path d="M7 8l10 8-5 4V4l5 4L7 16"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+const ic = (n) => `<svg viewBox="0 0 24 24" class="ic" aria-hidden="true">${IC[n]}</svg>`;
+
+// S10 doble cabina (High Country) vista desde atras, sobre su carril. Dibujo propio, sin logos.
+const REAR = `
+<svg class="tb-rear" viewBox="0 0 300 260" aria-hidden="true">
+  <defs><radialGradient id="tbg" cx="50%" cy="70%" r="50%"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="tbl" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#5aa7ff"/><stop offset="1" stop-color="#5aa7ff" stop-opacity="0"/></linearGradient>
+  <linearGradient id="tbb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f7f8"/><stop offset=".6" stop-color="#d9dce0"/><stop offset="1" stop-color="#aeb3ba"/></linearGradient>
+  <linearGradient id="tbc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef0f2"/><stop offset=".5" stop-color="#a9afb6"/><stop offset="1" stop-color="#d4d7db"/></linearGradient></defs>
+  <path d="M18 260L138 20M282 260L162 20" class="ln"/>
+  <path d="M70 260L144 20M230 260L156 20" stroke="url(#tbl)" class="lane"/>
+  <ellipse cx="150" cy="200" rx="116" ry="44" fill="url(#tbg)"/>
+  <g class="trk">
+    <ellipse cx="150" cy="238" rx="84" ry="8" class="sh"/>
+    <rect x="70" y="206" width="30" height="30" rx="6" class="wh"/><rect x="200" y="206" width="30" height="30" rx="6" class="wh"/>
+    <path d="M104 70q2-7 10-7h72q8 0 10 7l10 46H94z" class="bod"/>
+    <path d="M112 74h76l7 34H105z" class="win"/>
+    <path d="M94 102l-18-5-3 11 19 3zM206 102l18-5 3 11-19 3z" class="mir"/>
+    <path d="M101 118l4-30q1-5 6-5h78q5 0 6 5l4 30" class="bar"/>
+    <path d="M105 92h90" class="bar2"/>
+    <path d="M70 116q80-5 160 0l4 82q-82 4-168 0z" class="bod"/>
+    <path d="M70 118h12l2 60H73zM230 118h-12l-2 60h11z" class="tl"/>
+    <path d="M73 160h11l-.5 18H73.5zM227 160h-11l.5 18h10z" class="tlc"/>
+    <path d="M90 134q60-4 120 0" class="seam"/>
+    <rect x="137" y="122" width="26" height="8" rx="2.5" class="hdl"/>
+    <rect x="131" y="166" width="38" height="15" rx="2" class="pl"/>
+    <rect x="62" y="194" width="176" height="18" rx="5" class="chr"/>
+    <rect x="110" y="197" width="80" height="8" rx="2" class="stp"/>
+  </g>
+</svg>`;
+
+// S10 doble cabina High Country de perfil (mirando a la izquierda), con las zonas que marcan las alertas.
+const SIDE = `
+<svg class="tb-side" viewBox="0 0 400 150" aria-hidden="true">
+  <defs><linearGradient id="tbs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f7f8"/><stop offset=".55" stop-color="#e3e6e9"/><stop offset="1" stop-color="#b8bdc4"/></linearGradient></defs>
+  <ellipse cx="200" cy="140" rx="188" ry="5" class="sh"/>
+  <path class="bod" d="M18 112V93l4-17 8-9 98-10 30-23q3-2 8-2h72q6 0 8 4l4 26h128l4 4v38l2 5v5h-38a30 30 0 0 0-60 0H108a30 30 0 0 0-60 0H18z"/>
+  <path class="win" d="M132 60l25-20q2-2 5-2h33v22zM202 38h34q4 0 5 3l4 19h-43z"/>
+  <path class="pil" d="M195 38h7v22h-7z"/>
+  <path class="seam" d="M129 62v42M199 60v46M247 58v42M30 84l348-4"/>
+  <path class="bar" d="M256 62l6-20q2-5 8-5h30q6 0 8 5l8 20"/>
+  <path class="mir" d="M128 56l-11-3-3 8 12 2z"/>
+  <path class="hl" d="M22 71l19-4 3 6-20 3z"/>
+  <path class="gr" d="M19 77h6v15h-6z"/>
+  <path class="tl" d="M379 64h5v26h-5z"/>
+  <path class="stp" d="M112 107h172v5H112z"/>
+  <path class="fl" d="M44 116a34 34 0 0 1 68 0M284 116a34 34 0 0 1 68 0"/>
+  <g class="whl"><circle cx="78" cy="116" r="23" class="wh"/><circle cx="78" cy="116" r="14" class="rim"/>
+    <path d="M78 102v28M64 116h28M68 106l20 20M88 106l-20 20" class="sp"/><circle cx="78" cy="116" r="4" class="hub"/></g>
+  <g class="whl"><circle cx="318" cy="116" r="23" class="wh"/><circle cx="318" cy="116" r="14" class="rim"/>
+    <path d="M318 102v28M304 116h28M308 106l20 20M328 106l-20 20" class="sp"/><circle cx="318" cy="116" r="4" class="hub"/></g>
+  <g class="tb-hs" data-z="motor"><circle cx="72" cy="80" r="10"/><circle cx="72" cy="80" r="3.5" class="c"/></g>
+  <g class="tb-hs" data-z="turbo"><circle cx="104" cy="88" r="8"/><circle cx="104" cy="88" r="3" class="c"/></g>
+  <g class="tb-hs" data-z="bateria"><circle cx="42" cy="78" r="8"/><circle cx="42" cy="78" r="3" class="c"/></g>
+  <g class="tb-hs" data-z="tanque"><circle cx="262" cy="98" r="9"/><circle cx="262" cy="98" r="3.5" class="c"/></g>
+</svg>`;
+
+const cell = (id, label, unit) => `<div class="tb-cell" id="tb_${id}"><small>${label}</small><b id="tb_${id}_v">–</b><i>${unit}</i><span class="tb-bar"><span id="tb_${id}_b"></span></span></div>`;
+
+function html(conMapa, conEntorno) {
+  return `
+<section class="tb-left">
+  <div class="tb-st"><span class="tb-mil" id="tb_mil" hidden title="Testigo de motor">${ic('mil')}</span><span class="tb-sp"></span><span class="tb-link" id="tb_link"><i></i><em id="tb_linkt">ELM327</em></span></div>
+  <div class="tb-speed"><b id="tb_spd">–</b><small>km/h</small></div>
+  <div class="tb-row1">
+    <span class="tb-prnd" id="tb_prnd"><span>P</span><span>R</span><span>N</span><span>D</span></span>
+    <span class="tb-load"><span id="tb_loadb"></span></span>
+    <span class="tb-fuel"><em id="tb_range">–</em><span class="tb-fb"><span id="tb_fuelb"></span></span></span>
+  </div>
+  <div class="tb-row2">
+    <span id="tb_t1">${ic('temp')}<b id="tb_tq">–</b><i>°C</i></span>
+    <span id="tb_t2">${ic('turbo')}<b id="tb_bq">–</b><i>bar</i></span>
+    <span id="tb_t3">${ic('volt')}<b id="tb_vq">–</b><i>V</i></span>
+  </div>
+  <div class="tb-scene">${REAR}<div class="tb-rpm"><b id="tb_rpm">–</b> rpm</div></div>
+  <div class="tb-alerts" id="tb_alerts" aria-live="polite"></div>
+</section>
+<section class="tb-main" id="tb_view" data-v="map">
+  <div class="tb-mapslot" id="tb_mapslot"></div>
+  <div class="tb-top"><span id="tb_amb"></span><span class="tb-clock" id="tb_clock">–</span></div>
+  <div class="tb-card tb-vcard" id="tb_vcard">
+    <button class="tb-x" type="button" data-v="map" aria-label="Cerrar">${ic('x')}</button>
+    <h2>S10 <span>High Country · 2.8 turbo diésel</span></h2>
+    ${SIDE}
+    <div class="tb-grid">
+      ${cell('temp', 'Motor', '°C')}${cell('boost', 'Turbo', 'bar')}${cell('rail', 'Rail', 'bar')}
+      ${cell('volt', 'Tensión', 'V')}${cell('fuel', 'Gasoil', '%')}${cell('load', 'Demanda', '%')}
+    </div>
+    <div class="tb-codes" id="tb_codes"></div>
+    <p class="tb-note" id="tb_note"></p>
+  </div>
+  <div class="tb-card tb-pcard" id="tb_pcard">
+    <button class="tb-x" type="button" data-v="map" aria-label="Cerrar">${ic('x')}</button>
+    <div class="tb-prox">${parkSvg()}</div>
+    <div class="tb-cam"><div class="tb-camslot" id="tb_camslot"></div><small id="tb_camt">Cámara trasera</small></div>
+  </div>
+</section>
+<nav class="tb-dock">
+  <button type="button" data-v="veh" aria-label="Vehículo">${ic('truck')}</button>
+  ${conMapa ? `<button type="button" data-v="map" aria-label="Mapa">${ic('nav')}</button>` : ''}
+  ${conEntorno ? `<button type="button" data-v="park" aria-label="Entorno">${ic('cam')}</button>` : ''}
+  <div class="tb-trip"><span><b id="tb_km">0</b> km</span><span><b id="tb_time">0:00</b></span><span><b id="tb_l100">–</b> L/100</span></div>
+  <button type="button" class="tb-stop" id="tb_stop">${ic('stop')}<span>Detener</span></button>
+</nav>`;
+}
+
+// Vista de estacionamiento: camioneta desde arriba (frente hacia arriba) con 4 sensores adelante y 4 atras.
+const SENS = { del: [[124, 58], [140, 54], [160, 54], [176, 58]], tra: [[124, 342], [140, 346], [160, 346], [176, 342]] };
+const band = (x, y, up, r0, r1, sp = 24) => {
+  const c = up ? -90 : 90, a0 = (c - sp) * Math.PI / 180, a1 = (c + sp) * Math.PI / 180;
+  const p = (a, r) => `${(x + r * Math.cos(a)).toFixed(1)} ${(y + r * Math.sin(a)).toFixed(1)}`;
+  return `M${p(a0, r1)}A${r1} ${r1} 0 0 1 ${p(a1, r1)}L${p(a1, r0)}A${r0} ${r0} 0 0 0 ${p(a0, r0)}Z`;
+};
+function parkSvg() {
+  let arcs = '';
+  for (const [k, pts] of Object.entries(SENS)) pts.forEach(([x, y], i) => {
+    for (let b = 0; b < 3; b++) arcs += `<path d="${band(x, y + (k === 'del' ? -4 : 4), k === 'del', 10 + b * 15, 22 + b * 15)}" class="pb" id="pb_${k}${i}_${b}"/>`;
+  });
+  return `<svg viewBox="0 0 300 400" class="tb-top3" aria-hidden="true">
+    ${arcs}
+    <rect x="112" y="54" width="76" height="292" rx="18" class="bod"/>
+    <path d="M118 120q32-14 64 0l-6 34h-52z" class="win"/><path d="M122 226h56l4 16h-64z" class="win"/>
+    <path d="M120 250h60v90h-60z" class="seam"/><path d="M112 110h-8v14h8M188 110h8v14h-8" class="seam"/>
+    <text x="150" y="30" id="pk_del" class="pk">–</text><text x="150" y="386" id="pk_tra" class="pk">–</text>
+  </svg>`;
+}
+
+// Calcula las alertas a partir de la ultima lectura. Cada una: [nivel, zona del dibujo, texto].
+export function alertas(trip, u, ev) {
+  const a = [], rpm = u[0x0C], v = u[0x42], tmp = u[0x05], lv = u[0x2F];
+  if (trip.mil_actual) a.push(['bad', 'motor', 'Testigo de motor encendido']);
+  for (const c of trip.dtc_actual || trip.dtc_inicio || []) {
+    const code = String(c).slice(0, 5);
+    a.push([/pend/.test(c) ? 'warn' : 'bad', /^P0(08|23|29)/.test(code) ? 'turbo' : 'motor', `${c}${DTC[code] ? ' · ' + DTC[code] : ''}`]);
+  }
+  if (tmp != null && tmp >= 105) a.push(['bad', 'motor', `Motor caliente: ${fmt(tmp)} °C`]);
+  else if (tmp != null && tmp >= 100) a.push(['warn', 'motor', `Temperatura alta: ${fmt(tmp)} °C`]);
+  if (v != null && v > 15) a.push(['bad', 'bateria', `Sobretensión: ${fmt(v, 1)} V`]);
+  else if (v != null && rpm > 500 && v < 13) a.push(['warn', 'bateria', `El alternador carga poco: ${fmt(v, 1)} V`]);
+  else if (v != null && v >= 5 && !(rpm > 0) && v < 12) a.push(['warn', 'bateria', `Batería baja: ${fmt(v, 1)} V`]);
+  if (lv != null && lv < 12) a.push(['warn', 'tanque', `Queda poco gasoil: ${fmt(lv)} %`]);
+  if (ev) a.push(['warn', /rail|MAP|turbo/i.test(ev) ? 'turbo' : 'motor', ev]);
+  return a;
+}
+
+// opts: tankL (numero o funcion), fuel(trip) -> { l100 }, onStop, label, sim, onVista(v)
+//       mapa: true deja lugar a un mapa (tb.mapSlot); entorno: true suma sensores y camara (tb.camSlot).
+// trip.marcha ('P','R','N','D') es opcional: si no viene, se marca D cuando la camioneta se mueve.
+export function createTablero(root, opts = {}) {
+  const tankL = () => (typeof opts.tankL === 'function' ? opts.tankL() : opts.tankL) || TANK_DEF;
+  root.classList.add('tb');
+  root.innerHTML = html(!!opts.mapa, !!opts.entorno);
+  const $ = (id) => root.querySelector('#' + id);
+  $('tb_stop').onclick = () => opts.onStop && opts.onStop();
+  $('tb_stop').hidden = !opts.onStop;
+  $('tb_linkt').textContent = opts.label || 'ELM327';
+  root.classList.toggle('sim', !!opts.sim);
+  root.classList.toggle('nomap', !opts.mapa);
+
+  // derecha: 'map' (mapa limpio), 'veh' (ficha de la camioneta) o 'park' (sensores y camara), como tarjetas sobre el mapa
+  const setVista = (v) => {
+    if (!opts.mapa && v === 'map') v = 'veh'; // sin mapa, la ficha de la camioneta queda fija
+    $('tb_view').dataset.v = v;
+    root.querySelectorAll('.tb-dock button[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+    if (opts.onVista) opts.onVista(v);
+  };
+  root.querySelectorAll('[data-v]').forEach((b) => { if (b.tagName === 'BUTTON') b.onclick = () => setVista(b.dataset.v === $('tb_view').dataset.v && b.dataset.v !== 'map' ? 'map' : b.dataset.v); });
+  setVista(opts.mapa ? 'map' : 'veh');
+
+  const nivel = (d) => (d == null ? -1 : d < 0.4 ? 3 : d < 0.8 ? 2 : d < 1.5 ? 1 : 0);
+  function setProximidad(px = {}) {
+    for (const k of ['del', 'tra']) {
+      const ds = px[k] || [];
+      for (let i = 0; i < 4; i++) {
+        const n = nivel(ds[i]);
+        for (let b = 0; b < 3; b++) {
+          const el = $(`pb_${k}${i}_${b}`); if (!el) continue;
+          el.setAttribute('class', 'pb' + (n > 0 && b < n ? ' l' + n : '') + (ds[i] == null ? ' off' : ''));
+        }
+      }
+      const vals = ds.filter((x) => x != null), m = vals.length ? Math.min(...vals) : null;
+      $('pk_' + k).textContent = m == null ? '' : m < 2.5 ? `${Math.round(m * 100)} cm` : '';
+      $('pk_' + k).setAttribute('class', 'pk l' + Math.max(0, nivel(m)));
+    }
+  }
+
+  const shown = { spd: 0, rpm: 0 }, target = { spd: null, rpm: null };
+  let raf = 0, alive = true, lastEv = null, lastEvT = 0, trip0 = null;
+  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const lane = root.querySelector('.tb-rear .lane');
+  let off = 0;
+  const frame = () => {
+    if (!alive) return;
+    for (const k of ['spd', 'rpm']) if (target[k] != null) shown[k] += (target[k] - shown[k]) * (reduce ? 1 : 0.18);
+    $('tb_spd').textContent = target.spd == null ? '–' : String(Math.round(shown.spd));
+    $('tb_rpm').textContent = target.rpm == null ? '–' : fmt(Math.round(shown.rpm / 10) * 10);
+    // marcas del carril que avanzan con la velocidad
+    if (lane && !reduce) { off = (off + shown.spd * 0.06) % 40; lane.style.strokeDashoffset = String(-off); }
+    raf = requestAnimationFrame(frame);
+  };
+  raf = requestAnimationFrame(frame);
+
+  const clock = () => { $('tb_clock').textContent = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }); };
+  clock(); const ct = setInterval(clock, 15000);
+
+  const lvlT = (t) => (t >= 105 ? 'bad' : t >= 100 ? 'warn' : '');
+  const setCell = (id, val, min, max, d, lvl) => {
+    $(`tb_${id}_v`).textContent = fmt(val, d);
+    $(`tb_${id}_b`).style.width = val == null ? '0%' : clamp((val - min) / (max - min), 0, 1) * 100 + '%';
+    const l = val == null || !lvl ? '' : lvl(val);
+    $('tb_' + id).classList.toggle('warn', l === 'warn'); $('tb_' + id).classList.toggle('bad', l === 'bad');
+    return l;
+  };
+  const setQ = (id, box, val, d, l) => { $(id).textContent = fmt(val, d); $(box).className = l || ''; };
+
+  function update(trip, ev) {
+    if (!alive || !trip) return;
+    trip0 = trip;
+    const u = trip.ultimo || {}, rpm = u[0x0C], spd = u[0x0D];
+    target.spd = spd ?? null; target.rpm = rpm ?? null;
+    const boost = u[0x0B] != null && u.baro != null ? (u[0x0B] - u.baro) / 100 : null;
+    const lvlV = (v) => (v > 15 ? 'bad' : (rpm > 500 && v < 13) || (!(rpm > 0) && v < 12) ? 'warn' : '');
+    const lt = setCell('temp', u[0x05] ?? null, 40, 120, 0, lvlT);
+    setCell('boost', boost, 0, 2, 2);
+    setCell('rail', u[0x23] != null ? u[0x23] / 100 : null, 0, 1800, 0);
+    const lvv = setCell('volt', u[0x42] ?? null, 10, 16, 1, lvlV);
+    const lv = u[0x2F] ?? null;
+    setCell('fuel', lv, 0, 100, 0, (x) => (x < 12 ? 'warn' : ''));
+    setCell('load', u[0x04] ?? null, 0, 100, 0);
+    setQ('tb_tq', 'tb_t1', u[0x05] ?? null, 0, lt); setQ('tb_bq', 'tb_t2', boost, 2); setQ('tb_vq', 'tb_t3', u[0x42] ?? null, 1, lvv);
+    $('tb_loadb').style.width = clamp((u[0x04] ?? 0) / 100, 0, 1) * 100 + '%';
+    $('tb_amb').textContent = u[0x46] != null ? `${fmt(u[0x46])} °C` : '';
+
+    const g = trip.marcha || (spd > 2 ? 'D' : null);
+    root.querySelectorAll('#tb_prnd span').forEach((s) => s.classList.toggle('on', s.textContent === g));
+
+    const fs = opts.fuel ? opts.fuel(trip) || {} : {};
+    const L = lv != null ? (lv / 100) * tankL() : null;
+    $('tb_range').textContent = L != null && fs.l100 ? `${fmt(Math.round(L / fs.l100 * 100 / 5) * 5)} km` : lv != null ? `${fmt(lv)} %` : '–';
+    $('tb_fuelb').style.width = (lv ?? 0) + '%';
+    root.querySelector('.tb-fb').classList.toggle('low', lv != null && lv < 12);
+    $('tb_l100').textContent = fmt(fs.l100, 1);
+    $('tb_km').textContent = fmt(trip.km || 0, 1);
+    const sec = Math.max(0, Math.round((Date.now() - Date.parse(trip.inicio)) / 1000));
+    $('tb_time').textContent = sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')} h` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+
+    if (ev) { lastEv = ev; lastEvT = Date.now(); }
+    const al = alertas(trip, u, Date.now() - lastEvT < 12000 ? lastEv : null);
+    $('tb_mil').hidden = !trip.mil_actual;
+    const sev = {};
+    for (const [l, z] of al) if (sev[z] !== 'bad') sev[z] = l;
+    root.querySelectorAll('.tb-hs').forEach((x) => { x.classList.toggle('warn', sev[x.dataset.z] === 'warn'); x.classList.toggle('bad', sev[x.dataset.z] === 'bad'); });
+    const chips = (list) => list.map(([l, , t]) => `<div class="tb-a ${l}"><i></i>${esc(t)}</div>`).join('');
+    $('tb_alerts').innerHTML = chips(al.slice(0, 2)) + (al.length > 2 ? `<div class="tb-more">y ${al.length - 2} más en la ficha de la camioneta</div>` : '');
+    $('tb_codes').innerHTML = al.length ? chips(al) : '<div class="tb-a ok"><i></i>Sin alertas ni códigos</div>';
+    const evs = (trip.eventos || []).length;
+    $('tb_note').textContent = [
+      evs ? `${evs} evento${evs === 1 ? '' : 's'} grabado${evs === 1 ? '' : 's'} en este viaje` : 'Grabando el viaje',
+      u.ref5v && u.ref5v.length ? `Ref. 5 V: ${u.ref5v.map((x) => fmt(x, 2)).join(' / ')} V` : '',
+    ].filter(Boolean).join(' · ');
+  }
+
+  return {
+    update, setVista, setProximidad,
+    mapSlot: $('tb_mapslot'), camSlot: $('tb_camslot'),
+    setCamara(texto) { $('tb_camt').textContent = texto; },
+    setLink(text, ok = true) { $('tb_linkt').textContent = text; $('tb_link').classList.toggle('off', !ok); },
+    get trip() { return trip0; },
+    destroy() { alive = false; cancelAnimationFrame(raf); clearInterval(ct); root.innerHTML = ''; root.classList.remove('tb', 'sim', 'nomap'); },
+  };
+}
+
+// ---- Simulador: arma objetos con la misma forma que TripLogger para probar sin la camioneta.
+// fallas=true agrega el P0641 (el de esta S10), recalentamiento y un evento de rail.
+export function simular(onTick, { hz = 4, fallas = () => false, objetivo: objFn = null } = {}) {
+  const t0 = Date.now(), baro = 100;
+  const trip = { inicio: new Date(t0).toISOString(), km: 0, eventos: [], dtc_actual: [], mil_actual: false, ultimo: {} };
+  let spd = 0, objetivo = 0, cambio = 0, temp = 62, fuel = 64, rpm = 750, load = 18, last = t0, evT = 0;
+  const marchas = [4.1, 2.4, 1.6, 1.2, 1.0, 0.78]; // relaciones aproximadas: rpm por km/h ≈ 30 × relación
+  const tick = () => {
+    const now = Date.now(), dt = (now - last) / 1000; last = now;
+    if (now > cambio) { objetivo = [30, 40, 50, 60, 45, 35][Math.floor(Math.random() * 6)]; cambio = now + 7000 + Math.random() * 6000; }
+    const obj = objFn ? objFn(objetivo) : objetivo;
+    const acel = clamp(obj - spd, -6, 3.5);
+    spd = clamp(spd + acel * dt * 1.4, 0, 140);
+    const m = marchas.findIndex((r, i) => i === marchas.length - 1 || spd * 30 * r < 2300);
+    const rpmObj = spd < 3 ? 760 : clamp(spd * 30 * marchas[m] * 0.42 + 900, 1000, 4200) + (acel > 1 ? 250 : 0);
+    rpm += (rpmObj - rpm) * 0.5;
+    load = clamp(acel > 0.5 ? 55 + acel * 9 : acel < -0.5 ? 6 : 22 + spd * 0.15, 0, 100);
+    const caliente = fallas();
+    temp += ((caliente ? 108 : 88) - temp) * 0.02;
+    fuel = Math.max(3, fuel - spd * dt * 0.00009);
+    trip.km += spd * dt / 3600;
+    trip.dtc_actual = caliente ? ['P0641'] : [];
+    trip.mil_actual = caliente;
+    let ev = null;
+    if (caliente && now - evT > 15000) { evT = now; ev = 'Caída en Presión rail con el pie quieto'; trip.eventos.push({ seg: Math.round((now - t0) / 1000), motivo: ev }); }
+    trip.ultimo = {
+      0x0D: Math.round(spd), 0x0C: Math.round(rpm), 0x04: Math.round(load), 0x05: Math.round(temp),
+      0x0B: Math.round(baro + (load / 100) * 150 * clamp(rpm / 2000, 0.2, 1)), baro,
+      0x23: Math.round(30000 + load * 1200 + rpm * 6), 0x42: Math.round((14.1 + Math.random() * 0.2) * 100) / 100,
+      0x2F: Math.round(fuel), 0x46: 31, 0x49: Math.round(load * 0.9),
+    };
+    onTick(trip, ev);
+  };
+  tick();
+  const id = setInterval(tick, 1000 / hz);
+  return { stop: () => clearInterval(id), trip };
+}
