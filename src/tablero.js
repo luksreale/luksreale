@@ -103,7 +103,7 @@ const SIDE = `
 
 const cell = (id, label, unit) => `<div class="tb-cell" id="tb_${id}"><small>${label}</small><b id="tb_${id}_v">–</b><i>${unit}</i><span class="tb-bar"><span id="tb_${id}_b"></span></span></div>`;
 
-function html(conMapa, conEntorno) {
+function html(conMapa, conEntorno, foto) {
   return `
 <section class="tb-left">
   <div class="tb-st"><span class="tb-mil" id="tb_mil" hidden title="Testigo de motor">${ic('mil')}</span><span class="tb-sp"></span><span class="tb-link" id="tb_link"><i></i><em id="tb_linkt">ELM327</em></span></div>
@@ -127,7 +127,9 @@ function html(conMapa, conEntorno) {
   <div class="tb-card tb-vcard" id="tb_vcard">
     <button class="tb-x" type="button" data-v="map" aria-label="Cerrar">${ic('x')}</button>
     <h2>S10 <span>High Country · 2.8 turbo diésel</span></h2>
-    ${SIDE}
+    ${foto ? `<div class="tb-photo"><img src="${foto}" alt="">
+      <span class="tb-hs" data-z="motor" style="left:29%;top:40%"></span><span class="tb-hs" data-z="turbo" style="left:38%;top:55%"></span>
+      <span class="tb-hs" data-z="bateria" style="left:17%;top:42%"></span><span class="tb-hs" data-z="tanque" style="left:84%;top:58%"></span></div>` : SIDE}
     <div class="tb-grid">
       ${cell('temp', 'Motor', '°C')}${cell('boost', 'Turbo', 'bar')}${cell('rail', 'Rail', 'bar')}
       ${cell('volt', 'Tensión', 'V')}${cell('fuel', 'Gasoil', '%')}${cell('load', 'Demanda', '%')}
@@ -191,13 +193,14 @@ export function alertas(trip, u, ev) {
 }
 
 // opts: tankL (numero o funcion), fuel(trip) -> { l100 }, onStop, label, sim, onVista(v)
+//       foto: imagen de la camioneta para la ficha (si no, va el dibujo).
 //       onAjustes: muestra el engranaje (conexion y configuracion).
 //       mapa: true deja lugar a un mapa (tb.mapSlot); entorno: true suma sensores y camara (tb.camSlot).
 // trip.marcha ('P','R','N','D') es opcional: si no viene, se marca D cuando la camioneta se mueve.
 export function createTablero(root, opts = {}) {
   const tankL = () => (typeof opts.tankL === 'function' ? opts.tankL() : opts.tankL) || TANK_DEF;
   root.classList.add('tb');
-  root.innerHTML = html(!!opts.mapa, !!opts.entorno);
+  root.innerHTML = html(!!opts.mapa, !!opts.entorno, opts.foto);
   const $ = (id) => root.querySelector('#' + id);
   $('tb_stop').onclick = () => opts.onStop && opts.onStop();
   $('tb_stop').hidden = true; // se muestra mientras se graba un viaje (setGrabando)

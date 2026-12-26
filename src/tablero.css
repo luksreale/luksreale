@@ -163,3 +163,11 @@
 .mp-attr{position:absolute;z-index:3;left:14px;bottom:8px;font-size:11px;color:#6c7178}
 .mp-me{width:40px;height:40px}
 .tb .mp-me svg{width:40px;height:40px;fill:#e5484d;stroke:#fff;stroke-width:2.5;stroke-linejoin:round;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
+
+/* foto de la camioneta en la ficha, con las zonas de alerta encima */
+.tb-photo{position:relative;width:86%;margin:clamp(6px,1.6vh,14px) auto}
+.tb-photo img{display:block;width:100%;height:auto;filter:drop-shadow(0 14px 18px rgba(0,0,0,.55))}
+.tb-photo .tb-hs{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;border:2px solid transparent}
+.tb-photo .tb-hs.warn{border-color:var(--k-warn);background:rgba(242,178,51,.35);animation:tbpulse2 1.8s ease-out infinite}
+.tb-photo .tb-hs.bad{border-color:var(--k-bad);background:rgba(229,72,77,.4);animation:tbpulse2 1.8s ease-out infinite}
+@keyframes tbpulse2{0%{box-shadow:0 0 0 0 rgba(229,72,77,.6)}100%{box-shadow:0 0 0 16px rgba(229,72,77,0)}}

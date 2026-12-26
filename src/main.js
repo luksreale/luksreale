@@ -7,10 +7,11 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { createTablero } from './tablero.js';
 import { crearMapa } from './mapa.js';
+import fotoS10 from './assets/s10.png';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.3';
+const VERSION = '0.9.4';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
@@ -293,7 +294,7 @@ function fuelNow(t) {
 let tb = null;
 const abrirAjustes = (on) => { $('cfg').hidden = !on; };
 function nuevoTablero() {
-  tb = createTablero($('dash'), { tankL, fuel: fuelNow, mapa: true, onAjustes: () => abrirAjustes(true),
+  tb = createTablero($('dash'), { tankL, fuel: fuelNow, mapa: true, foto: fotoS10, onAjustes: () => abrirAjustes(true),
     onStop: () => { stopLive = true; if (trip) trip.stop = true; } });
   tb.setLink('Desconectado', false);
   // navegador a la derecha: mapa de Misiones dentro de la app + GPS de la tablet
