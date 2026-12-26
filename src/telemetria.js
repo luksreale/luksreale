@@ -156,8 +156,11 @@ export function crearTelemetria({ version, onEstado = () => {} } = {}) {
       return lote;
     });
   }
+  // identifica esta instalacion: el token queda atado al primer celular que lo usa
+  let equipo = ls.get('tlmEquipo');
+  if (!equipo) { equipo = uuid(); ls.set('tlmEquipo', equipo); }
   async function cuerpo(lote) {
-    const json = JSON.stringify({ v: 1, lote: lote.lote, enviado: Date.now(), disp: { app: 's10diag', ver: version }, puntos: lote.puntos, eventos: lote.eventos });
+    const json = JSON.stringify({ v: 1, lote: lote.lote, enviado: Date.now(), disp: { app: 's10diag', ver: version, equipo }, puntos: lote.puntos, eventos: lote.eventos });
     if (typeof CompressionStream === 'function') {
       try { return { body: await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob(), gzip: true }; } catch {}
     }
@@ -197,6 +200,7 @@ export function crearTelemetria({ version, onEstado = () => {} } = {}) {
           continue;
         }
         if (r.status === 401) { st.error = 'Token inválido o vehículo desactivado: pedí un token nuevo en el software de mecánica'; st.esperaHasta = Date.now() + 10 * 60e3; break; }
+        if (r.status === 409) { st.error = 'Este token ya está vinculado a otro celular: pedí uno nuevo en el software de mecánica'; st.esperaHasta = Date.now() + 10 * 60e3; break; }
         throw new Error(`el servidor respondió ${r.status}`);
       }
     } catch (e) {
