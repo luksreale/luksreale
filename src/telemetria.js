@@ -202,7 +202,10 @@ export function crearTelemetria({ version, onEstado = () => {} } = {}) {
     } catch (e) {
       st.reintentos++;
       st.error = navigator.onLine === false ? null : `Sin envío (${e.name === 'AbortError' ? 'tardó demasiado' : e.message || 'sin conexión'}); se reintenta solo`;
-      st.esperaHasta = Date.now() + Math.min(10 * 60e3, CADA_MS * 2 ** Math.min(st.reintentos, 5));
+      // sin senal (no hubo respuesta): se prueba cada 30 s como mucho, para mandar apenas vuelve.
+      // Si el servidor contesto con un error, se le da mas aire.
+      const sinRespuesta = e.name === 'AbortError' || e.name === 'TypeError';
+      st.esperaHasta = Date.now() + Math.min(sinRespuesta ? 30e3 : 10 * 60e3, CADA_MS * 2 ** Math.min(st.reintentos, 5));
     } finally { st.enviando = false; await contar(); }
   }
 
