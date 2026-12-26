@@ -56,8 +56,9 @@ const REAR = `
     <path d="M102 112l7-40q2-7 10-7h62q8 0 10 7l7 40z" class="bod"/>
     <path d="M113 108l5-30q1-4 5-4h54q4 0 5 4l5 30z" class="win"/>
     <path d="M100 100l-20-4-3 12 21 3zM200 100l20-4 3 12-21 3z" class="mir"/>
-    <path d="M98 117l6-24q2-6 9-6h74q7 0 9 6l6 24" class="bar"/>
-    <rect x="136" y="88" width="28" height="4" rx="2" class="stop"/>
+    <path d="M108 64h84M112 64v-4M188 64v-4" class="rail"/>
+    <rect x="138" y="68" width="24" height="3" rx="1.5" class="stop"/>
+    <path d="M70 113q80-4 160 0" class="cov"/>
     <path d="M66 114q84-5 168 0l3 84q-87 5-174 0z" class="bod"/>
     <path d="M66 116h13l1 62H68zM234 116h-13l-1 62h12z" class="tl"/>
     <path d="M68 156h12v22H68.3zM232 156h-12v22h11.7z" class="tlc"/>
@@ -69,29 +70,31 @@ const REAR = `
   </g>
 </svg>`;
 
-// S10 doble cabina High Country 2017 de perfil (mirando a la izquierda), con las zonas que marcan las alertas.
+// S10 doble cabina High Country 2017 de perfil (mirando a la izquierda), segun la foto de referencia:
+// barras de techo, cubre caja, franja y estribo negros, llantas de muchos rayos. Sin logos.
+const SPOKES = (cx) => Array.from({ length: 10 }, (_, i) => { const a = i * Math.PI / 5; return `M${(cx + 5 * Math.cos(a)).toFixed(1)} ${(116 + 5 * Math.sin(a)).toFixed(1)}L${(cx + 15.5 * Math.cos(a)).toFixed(1)} ${(116 + 15.5 * Math.sin(a)).toFixed(1)}`; }).join('');
 const SIDE = `
 <svg class="tb-side" viewBox="0 0 400 150" aria-hidden="true">
-  <defs><linearGradient id="tbs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7f8f9"/><stop offset=".5" stop-color="#e4e7ea"/><stop offset="1" stop-color="#b6bbc2"/></linearGradient></defs>
+  <defs><linearGradient id="tbs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7f8f9"/><stop offset=".5" stop-color="#e6e9ec"/><stop offset="1" stop-color="#bcc1c7"/></linearGradient></defs>
   <ellipse cx="200" cy="142" rx="190" ry="5" class="sh"/>
+  <path class="rail" d="M176 27h66M184 27v3M232 27v3"/>
   <path class="bod" d="M19 60L130 53L168 31Q208 26 244 29L252 58L381 58L385 100L388 104V112H349A31 31 0 0 0 287 112H113A31 31 0 0 0 51 112H22L16 104V66Z"/>
+  <path class="cov" d="M254 56h127v3H254z"/>
   <path class="win" d="M140 55l28-20q2-2 7-2h25v22zM206 33h32q4 0 5 4l5 18h-42z"/>
   <path class="pil" d="M200 33h6v22h-6z"/>
-  <path class="seam" d="M136 57v53M203 57v55M251 58v50"/>
-  <path class="crease" d="M20 71l363-4M118 94h168"/>
+  <path class="seam" d="M136 57v50M203 57v52M251 58v48"/>
+  <path class="crease" d="M20 71l363-4"/>
+  <path class="strp" d="M138 100L250 98v4L138 104z"/>
   <path class="hdl" d="M185 65h11v3h-11zM236 65h11v3h-11z"/>
-  <path class="bar" d="M258 58l6-22q2-4 8-4h44q6 0 8 6l7 20"/>
   <path class="mir" d="M141 54l-13-3-2 8 13 2z"/>
-  <path class="hl" d="M17 64l27-4 2 8-27 3z"/>
-  <path class="gr" d="M16 72h20v17H16z"/><path class="chrl" d="M16 79h22"/>
-  <path class="bmp" d="M16 98h26v12H22l-6-6z"/>
+  <path class="hl" d="M17 63l28-4 2 7-28 4z"/>
+  <path class="gr" d="M16 71h22v16H16z"/><path class="chrl" d="M16 76h24M16 82h24"/>
+  <path class="bmp" d="M16 92h30v18H22l-6-6z"/><circle cx="28" cy="100" r="3" class="fog"/>
   <path class="tl" d="M380 60h5v24h-4z"/>
-  <path class="stp" d="M118 113h164v6H118z"/>
+  <path class="stp" d="M118 112h164v6H118z"/>
   <path class="fl" d="M46 112a36 36 0 0 1 72 0M282 112a36 36 0 0 1 72 0"/>
-  <g><circle cx="82" cy="116" r="25" class="wh"/><circle cx="82" cy="116" r="16" class="rim"/>
-    <path d="M82 101v30M67 116h30M71 105l22 22M93 105l-22 22" class="sp"/><circle cx="82" cy="116" r="4.5" class="hub"/></g>
-  <g><circle cx="318" cy="116" r="25" class="wh"/><circle cx="318" cy="116" r="16" class="rim"/>
-    <path d="M318 101v30M303 116h30M307 105l22 22M329 105l-22 22" class="sp"/><circle cx="318" cy="116" r="4.5" class="hub"/></g>
+  <g><circle cx="82" cy="116" r="25" class="wh"/><circle cx="82" cy="116" r="17" class="rim"/><path d="${SPOKES(82)}" class="sp"/><circle cx="82" cy="116" r="4.5" class="hub"/></g>
+  <g><circle cx="318" cy="116" r="25" class="wh"/><circle cx="318" cy="116" r="17" class="rim"/><path d="${SPOKES(318)}" class="sp"/><circle cx="318" cy="116" r="4.5" class="hub"/></g>
   <g class="tb-hs" data-z="motor"><circle cx="76" cy="78" r="10"/><circle cx="76" cy="78" r="3.5" class="c"/></g>
   <g class="tb-hs" data-z="turbo"><circle cx="108" cy="84" r="8"/><circle cx="108" cy="84" r="3" class="c"/></g>
   <g class="tb-hs" data-z="bateria"><circle cx="44" cy="74" r="8"/><circle cx="44" cy="74" r="3" class="c"/></g>
