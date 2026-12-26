@@ -7,8 +7,8 @@
   -webkit-font-smoothing:antialiased;user-select:none;overflow:hidden}
 .tb *{box-sizing:border-box;min-width:0}
 .tb [hidden]{display:none!important}
-.tb svg{display:block;fill:none;stroke:currentColor}
-.tb .ic{width:22px;height:22px;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tb svg{display:block;fill:none;stroke:none}
+.tb .ic{width:22px;height:22px;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .tb b{font-weight:500;font-variant-numeric:tabular-nums}
 .tb i{font-style:normal;color:var(--k-mut);font-size:.8em;margin-left:3px}
 .tb small{display:block;color:var(--k-mut);font-size:13px}
@@ -51,8 +51,8 @@
 .tb-rear .bod{fill:url(#tbb)}
 .tb-rear .win{fill:#262a30}
 .tb-rear .mir{fill:#1c1f23}
-.tb-rear .bar{stroke:#c9cdd2;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
-.tb-rear .bar2{stroke:#8d939a;stroke-width:2.5}
+.tb-rear .bar{stroke:#c3c8ce;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+.tb-rear .stop{fill:#c0352d}
 .tb-rear .tl{fill:#a8261f}
 .tb-rear .tlc{fill:#e9d7d3}
 .tb-rear .seam{stroke:rgba(0,0,0,.16);stroke-width:1.5}
@@ -83,19 +83,22 @@
 .tb-vcard h2{margin:0;font-size:28px;font-weight:300;letter-spacing:.1em}
 .tb-vcard h2 span{display:block;font-size:14px;letter-spacing:.02em;color:var(--k-mut);font-weight:400;margin-top:2px}
 .tb .tb-side{width:82%;height:auto;margin:clamp(8px,2vh,18px) auto}
-.tb-side .sh{fill:rgba(0,0,0,.5);stroke:none}
+.tb-side .sh{fill:rgba(0,0,0,.5)}
 .tb-side .bod{fill:url(#tbs)}
 .tb-side .win{fill:#262a30}
 .tb-side .pil{fill:#16181b}
-.tb-side .seam{stroke:rgba(0,0,0,.14);stroke-width:1.2}
-.tb-side .bar{stroke:#b9bec5;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
+.tb-side .seam{stroke:rgba(0,0,0,.16);stroke-width:1.2}
+.tb-side .crease{stroke:rgba(0,0,0,.09);stroke-width:1.4}
+.tb-side .hdl{fill:#9ea4ab}
+.tb-side .bar{stroke:#b4b9c0;stroke-width:3.5;stroke-linecap:round;stroke-linejoin:round}
 .tb-side .mir{fill:#1c1f23}
 .tb-side .hl{fill:#cfd8e2}
-.tb-side .gr{fill:#1c1f23}
+.tb-side .gr{fill:#1c1f23}.tb-side .chrl{stroke:#b4b9c0;stroke-width:2.5}
+.tb-side .bmp{fill:#2a2e34}
 .tb-side .tl{fill:#a8261f}
 .tb-side .stp{fill:#2a2e34}
-.tb-side .fl{stroke:#2a2e34;stroke-width:5;stroke-linecap:round}
-.tb-side .wh{fill:#0a0b0c}.tb-side .rim{fill:#5d636b}.tb-side .sp{stroke:#9aa0a8;stroke-width:2.5}.tb-side .hub{fill:#c3c7cc}
+.tb-side .fl{stroke:#2a2e34;stroke-width:6;stroke-linecap:round}
+.tb-side .wh{fill:#0a0b0c}.tb-side .rim{fill:#585e66}.tb-side .sp{stroke:#a3a9b0;stroke-width:2.6}.tb-side .hub{fill:#c3c7cc}
 .tb-hs circle{fill:transparent;stroke:transparent;stroke-width:1.5}
 .tb-hs.warn circle{stroke:var(--k-warn);fill:rgba(242,178,51,.16)}.tb-hs.warn circle.c{fill:var(--k-warn)}
 .tb-hs.bad circle{stroke:var(--k-bad);fill:rgba(229,72,77,.18)}.tb-hs.bad circle.c{fill:var(--k-bad)}
@@ -141,3 +144,17 @@
   .tb-pcard{grid-template-columns:1fr}
 }
 @media (prefers-reduced-motion:reduce){.tb *{animation:none!important;transition:none!important}}
+
+/* navegador (mapa.js) */
+.mp-map{position:absolute;inset:0}
+.mp-card{position:absolute;z-index:3;left:14px;top:14px;max-width:min(320px,60%);padding:10px 14px;background:#17191c;border:1px solid rgba(255,255,255,.07);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.mp-card b{display:block;font-size:17px;font-weight:600;color:#f4f5f6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-card span{display:block;font-size:13px;color:#8c9198}
+.mp-ctl{position:absolute;z-index:3;right:14px;top:50%;transform:translateY(-50%);display:grid;gap:8px}
+.mp-ctl button{width:44px;height:44px;border-radius:50%;border:0;background:#17191c;color:#c9ccd1;font:400 22px system-ui,sans-serif;display:grid;place-items:center;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+.mp-ctl button[hidden]{display:none}
+.tb .mp-ctl svg{width:20px;height:20px;fill:#c9ccd1;stroke:#c9ccd1;stroke-width:1.5}
+.tb .mp-ctl button.on svg{fill:#3e8bff;stroke:#3e8bff}
+.mp-attr{position:absolute;z-index:3;left:14px;bottom:8px;font-size:11px;color:#6c7178}
+.mp-me{width:40px;height:40px}
+.tb .mp-me svg{width:40px;height:40px;fill:#e5484d;stroke:#fff;stroke-width:2.5;stroke-linejoin:round;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}

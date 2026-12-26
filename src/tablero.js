@@ -43,56 +43,59 @@ const ic = (n) => `<svg viewBox="0 0 24 24" class="ic" aria-hidden="true">${IC[n
 // S10 doble cabina (High Country) vista desde atras, sobre su carril. Dibujo propio, sin logos.
 const REAR = `
 <svg class="tb-rear" viewBox="0 0 300 260" aria-hidden="true">
-  <defs><radialGradient id="tbg" cx="50%" cy="70%" r="50%"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  <defs><radialGradient id="tbg" cx="50%" cy="70%" r="50%"><stop offset="0" stop-color="#fff" stop-opacity=".14"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
   <linearGradient id="tbl" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#5aa7ff"/><stop offset="1" stop-color="#5aa7ff" stop-opacity="0"/></linearGradient>
-  <linearGradient id="tbb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f7f8"/><stop offset=".6" stop-color="#d9dce0"/><stop offset="1" stop-color="#aeb3ba"/></linearGradient>
-  <linearGradient id="tbc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef0f2"/><stop offset=".5" stop-color="#a9afb6"/><stop offset="1" stop-color="#d4d7db"/></linearGradient></defs>
+  <linearGradient id="tbb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f7f8"/><stop offset=".6" stop-color="#dcdfe3"/><stop offset="1" stop-color="#b3b8bf"/></linearGradient>
+  <linearGradient id="tbc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0f2f4"/><stop offset=".5" stop-color="#a3a9b0"/><stop offset="1" stop-color="#d2d5d9"/></linearGradient></defs>
   <path d="M18 260L138 20M282 260L162 20" class="ln"/>
   <path d="M70 260L144 20M230 260L156 20" stroke="url(#tbl)" class="lane"/>
-  <ellipse cx="150" cy="200" rx="116" ry="44" fill="url(#tbg)"/>
+  <ellipse cx="150" cy="204" rx="118" ry="40" fill="url(#tbg)"/>
   <g class="trk">
-    <ellipse cx="150" cy="238" rx="84" ry="8" class="sh"/>
-    <rect x="70" y="206" width="30" height="30" rx="6" class="wh"/><rect x="200" y="206" width="30" height="30" rx="6" class="wh"/>
-    <path d="M104 70q2-7 10-7h72q8 0 10 7l10 46H94z" class="bod"/>
-    <path d="M112 74h76l7 34H105z" class="win"/>
-    <path d="M94 102l-18-5-3 11 19 3zM206 102l18-5 3 11-19 3z" class="mir"/>
-    <path d="M101 118l4-30q1-5 6-5h78q5 0 6 5l4 30" class="bar"/>
-    <path d="M105 92h90" class="bar2"/>
-    <path d="M70 116q80-5 160 0l4 82q-82 4-168 0z" class="bod"/>
-    <path d="M70 118h12l2 60H73zM230 118h-12l-2 60h11z" class="tl"/>
-    <path d="M73 160h11l-.5 18H73.5zM227 160h-11l.5 18h10z" class="tlc"/>
-    <path d="M90 134q60-4 120 0" class="seam"/>
-    <rect x="137" y="122" width="26" height="8" rx="2.5" class="hdl"/>
-    <rect x="131" y="166" width="38" height="15" rx="2" class="pl"/>
-    <rect x="62" y="194" width="176" height="18" rx="5" class="chr"/>
-    <rect x="110" y="197" width="80" height="8" rx="2" class="stp"/>
+    <ellipse cx="150" cy="238" rx="86" ry="8" class="sh"/>
+    <rect x="68" y="204" width="32" height="32" rx="6" class="wh"/><rect x="200" y="204" width="32" height="32" rx="6" class="wh"/>
+    <path d="M102 112l7-40q2-7 10-7h62q8 0 10 7l7 40z" class="bod"/>
+    <path d="M113 108l5-30q1-4 5-4h54q4 0 5 4l5 30z" class="win"/>
+    <path d="M100 100l-20-4-3 12 21 3zM200 100l20-4 3 12-21 3z" class="mir"/>
+    <path d="M98 117l6-24q2-6 9-6h74q7 0 9 6l6 24" class="bar"/>
+    <rect x="136" y="88" width="28" height="4" rx="2" class="stop"/>
+    <path d="M66 114q84-5 168 0l3 84q-87 5-174 0z" class="bod"/>
+    <path d="M66 116h13l1 62H68zM234 116h-13l-1 62h12z" class="tl"/>
+    <path d="M68 156h12v22H68.3zM232 156h-12v22h11.7z" class="tlc"/>
+    <path d="M86 132q64-4 128 0M84 186h132" class="seam"/>
+    <rect x="137" y="120" width="26" height="8" rx="2.5" class="hdl"/>
+    <rect x="130" y="160" width="40" height="16" rx="2" class="pl"/>
+    <rect x="58" y="192" width="184" height="20" rx="6" class="chr"/>
+    <rect x="106" y="196" width="88" height="8" rx="2" class="stp"/>
   </g>
 </svg>`;
 
-// S10 doble cabina High Country de perfil (mirando a la izquierda), con las zonas que marcan las alertas.
+// S10 doble cabina High Country 2017 de perfil (mirando a la izquierda), con las zonas que marcan las alertas.
 const SIDE = `
 <svg class="tb-side" viewBox="0 0 400 150" aria-hidden="true">
-  <defs><linearGradient id="tbs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f7f8"/><stop offset=".55" stop-color="#e3e6e9"/><stop offset="1" stop-color="#b8bdc4"/></linearGradient></defs>
-  <ellipse cx="200" cy="140" rx="188" ry="5" class="sh"/>
-  <path class="bod" d="M18 112V93l4-17 8-9 98-10 30-23q3-2 8-2h72q6 0 8 4l4 26h128l4 4v38l2 5v5h-38a30 30 0 0 0-60 0H108a30 30 0 0 0-60 0H18z"/>
-  <path class="win" d="M132 60l25-20q2-2 5-2h33v22zM202 38h34q4 0 5 3l4 19h-43z"/>
-  <path class="pil" d="M195 38h7v22h-7z"/>
-  <path class="seam" d="M129 62v42M199 60v46M247 58v42M30 84l348-4"/>
-  <path class="bar" d="M256 62l6-20q2-5 8-5h30q6 0 8 5l8 20"/>
-  <path class="mir" d="M128 56l-11-3-3 8 12 2z"/>
-  <path class="hl" d="M22 71l19-4 3 6-20 3z"/>
-  <path class="gr" d="M19 77h6v15h-6z"/>
-  <path class="tl" d="M379 64h5v26h-5z"/>
-  <path class="stp" d="M112 107h172v5H112z"/>
-  <path class="fl" d="M44 116a34 34 0 0 1 68 0M284 116a34 34 0 0 1 68 0"/>
-  <g class="whl"><circle cx="78" cy="116" r="23" class="wh"/><circle cx="78" cy="116" r="14" class="rim"/>
-    <path d="M78 102v28M64 116h28M68 106l20 20M88 106l-20 20" class="sp"/><circle cx="78" cy="116" r="4" class="hub"/></g>
-  <g class="whl"><circle cx="318" cy="116" r="23" class="wh"/><circle cx="318" cy="116" r="14" class="rim"/>
-    <path d="M318 102v28M304 116h28M308 106l20 20M328 106l-20 20" class="sp"/><circle cx="318" cy="116" r="4" class="hub"/></g>
-  <g class="tb-hs" data-z="motor"><circle cx="72" cy="80" r="10"/><circle cx="72" cy="80" r="3.5" class="c"/></g>
-  <g class="tb-hs" data-z="turbo"><circle cx="104" cy="88" r="8"/><circle cx="104" cy="88" r="3" class="c"/></g>
-  <g class="tb-hs" data-z="bateria"><circle cx="42" cy="78" r="8"/><circle cx="42" cy="78" r="3" class="c"/></g>
-  <g class="tb-hs" data-z="tanque"><circle cx="262" cy="98" r="9"/><circle cx="262" cy="98" r="3.5" class="c"/></g>
+  <defs><linearGradient id="tbs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7f8f9"/><stop offset=".5" stop-color="#e4e7ea"/><stop offset="1" stop-color="#b6bbc2"/></linearGradient></defs>
+  <ellipse cx="200" cy="142" rx="190" ry="5" class="sh"/>
+  <path class="bod" d="M19 60L130 53L168 31Q208 26 244 29L252 58L381 58L385 100L388 104V112H349A31 31 0 0 0 287 112H113A31 31 0 0 0 51 112H22L16 104V66Z"/>
+  <path class="win" d="M140 55l28-20q2-2 7-2h25v22zM206 33h32q4 0 5 4l5 18h-42z"/>
+  <path class="pil" d="M200 33h6v22h-6z"/>
+  <path class="seam" d="M136 57v53M203 57v55M251 58v50"/>
+  <path class="crease" d="M20 71l363-4M118 94h168"/>
+  <path class="hdl" d="M185 65h11v3h-11zM236 65h11v3h-11z"/>
+  <path class="bar" d="M258 58l6-22q2-4 8-4h44q6 0 8 6l7 20"/>
+  <path class="mir" d="M141 54l-13-3-2 8 13 2z"/>
+  <path class="hl" d="M17 64l27-4 2 8-27 3z"/>
+  <path class="gr" d="M16 72h20v17H16z"/><path class="chrl" d="M16 79h22"/>
+  <path class="bmp" d="M16 98h26v12H22l-6-6z"/>
+  <path class="tl" d="M380 60h5v24h-4z"/>
+  <path class="stp" d="M118 113h164v6H118z"/>
+  <path class="fl" d="M46 112a36 36 0 0 1 72 0M282 112a36 36 0 0 1 72 0"/>
+  <g><circle cx="82" cy="116" r="25" class="wh"/><circle cx="82" cy="116" r="16" class="rim"/>
+    <path d="M82 101v30M67 116h30M71 105l22 22M93 105l-22 22" class="sp"/><circle cx="82" cy="116" r="4.5" class="hub"/></g>
+  <g><circle cx="318" cy="116" r="25" class="wh"/><circle cx="318" cy="116" r="16" class="rim"/>
+    <path d="M318 101v30M303 116h30M307 105l22 22M329 105l-22 22" class="sp"/><circle cx="318" cy="116" r="4.5" class="hub"/></g>
+  <g class="tb-hs" data-z="motor"><circle cx="76" cy="78" r="10"/><circle cx="76" cy="78" r="3.5" class="c"/></g>
+  <g class="tb-hs" data-z="turbo"><circle cx="108" cy="84" r="8"/><circle cx="108" cy="84" r="3" class="c"/></g>
+  <g class="tb-hs" data-z="bateria"><circle cx="44" cy="74" r="8"/><circle cx="44" cy="74" r="3" class="c"/></g>
+  <g class="tb-hs" data-z="tanque"><circle cx="266" cy="96" r="9"/><circle cx="266" cy="96" r="3.5" class="c"/></g>
 </svg>`;
 
 const cell = (id, label, unit) => `<div class="tb-cell" id="tb_${id}"><small>${label}</small><b id="tb_${id}_v">–</b><i>${unit}</i><span class="tb-bar"><span id="tb_${id}_b"></span></span></div>`;
@@ -230,7 +233,7 @@ export function createTablero(root, opts = {}) {
   }
 
   const shown = { spd: 0, rpm: 0 }, target = { spd: null, rpm: null };
-  let raf = 0, alive = true, lastEv = null, lastEvT = 0, trip0 = null;
+  let raf = 0, alive = true, lastEv = null, lastEvT = 0, trip0 = null, obdT = 0;
   const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const lane = root.querySelector('.tb-rear .lane');
   let off = 0;
@@ -262,7 +265,8 @@ export function createTablero(root, opts = {}) {
     if (!alive || !trip) return;
     trip0 = trip;
     const u = trip.ultimo || {}, rpm = u[0x0C], spd = u[0x0D];
-    target.spd = spd ?? null; target.rpm = rpm ?? null;
+    if (spd != null) obdT = Date.now();
+    target.spd = spd ?? (Date.now() - obdT < 3000 ? target.spd : null); target.rpm = rpm ?? null;
     const boost = u[0x0B] != null && u.baro != null ? (u[0x0B] - u.baro) / 100 : null;
     const lvlV = (v) => (v > 15 ? 'bad' : (rpm > 500 && v < 13) || (!(rpm > 0) && v < 12) ? 'warn' : '');
     const lt = setCell('temp', u[0x05] ?? null, 40, 120, 0, lvlT);
@@ -307,6 +311,9 @@ export function createTablero(root, opts = {}) {
 
   return {
     update, setVista, setProximidad,
+    // velocidad del GPS: se usa solo si el ELM327 no mando velocidad en los ultimos 3 s
+    velGps(kmh) { if (Date.now() - obdT > 3000) target.spd = Math.round(kmh); },
+    reset() { obdT = 0; target.spd = null; update({ inicio: new Date().toISOString(), km: 0, eventos: [], ultimo: {} }); },
     setGrabando(on) { $('tb_stop').hidden = !on || !opts.onStop; },
     mapSlot: $('tb_mapslot'), camSlot: $('tb_camslot'),
     setCamara(texto) { $('tb_camt').textContent = texto; },

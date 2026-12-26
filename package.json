@@ -1,6 +1,6 @@
 {
   "name": "s10diag",
-  "version": "0.1.0",
+  "version": "0.9.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,7 +14,10 @@
     "@capacitor/core": "6.2.3",
     "@capacitor/filesystem": "6.0.4",
     "@capacitor/share": "6.0.4",
-    "@e-is/capacitor-bluetooth-serial": "6.0.3"
+    "@e-is/capacitor-bluetooth-serial": "6.0.3",
+    "maplibre-gl": "5.24.2",
+    "pmtiles": "4.5.0",
+    "@protomaps/basemaps": "5.7.2"
   },
   "devDependencies": {
     "@capacitor/cli": "6.2.3",

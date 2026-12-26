@@ -16,6 +16,29 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - run: npm install --no-audit --no-fund
       - run: node test/sim.mjs | tee sim.txt && ! grep -q "NO BLOQUEO" sim.txt
+      # Mapa de Misiones sin internet: recorte de OpenStreetMap (Protomaps) + letras e iconos del mapa.
+      # Si falla, la app se compila igual y el navegador avisa que no tiene mapa.
+      - name: Mapa offline de Misiones
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p public/mapa /tmp/pm
+          URL=$(gh api repos/protomaps/go-pmtiles/releases/latest --jq '.assets[] | select(.name | test("Linux_x86_64")) | .browser_download_url' | head -1)
+          curl -sSL "$URL" | tar xz -C /tmp/pm
+          for i in $(seq 1 14); do
+            D=$(date -u -d "-$i day" +%Y%m%d)
+            if /tmp/pm/pmtiles extract "https://build.protomaps.com/$D.pmtiles" public/mapa/misiones.pmtiles --bbox=-56.2,-28.25,-53.55,-25.4 --maxzoom=14; then echo "Mapa del $D"; break; fi
+          done
+          test -s public/mapa/misiones.pmtiles
+          ls -lh public/mapa/misiones.pmtiles
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/protomaps/basemaps-assets /tmp/ba
+          cd /tmp/ba && git sparse-checkout set "fonts/Noto Sans Regular" "fonts/Noto Sans Medium" "fonts/Noto Sans Italic" sprites/v4 && cd -
+          mkdir -p public/mapa/fonts public/mapa/sprites
+          for f in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do mkdir -p "public/mapa/fonts/$f"; cp "/tmp/ba/fonts/$f/0-255.pbf" "/tmp/ba/fonts/$f/256-511.pbf" "/tmp/ba/fonts/$f/8192-8447.pbf" "public/mapa/fonts/$f/"; done
+          cp /tmp/ba/sprites/v4/dark* public/mapa/sprites/
+          du -sh public/mapa
       - run: npx vite build && npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
       - name: Auditoria de permisos

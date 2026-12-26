@@ -6,10 +6,11 @@ import { TripLogger, listTrips, clearTrips, tripsText, tripsCsv, analyzeGm, fuel
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { createTablero } from './tablero.js';
+import { crearMapa } from './mapa.js';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.1';
+const VERSION = '0.9.2';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
@@ -256,7 +257,8 @@ $('bDisc').onclick = async () => {
   stopLive = true; if (trip) trip.stop = true;
   try { if (link) await link.close(); } catch {}
   link = null; $('acts').hidden = true; $('conn').hidden = false; $('live').hidden = true; $('out').hidden = true; showStop(false); setStatus('Desconectado'); prog('');
-  if (!trip) nuevoTablero();
+  tb.setLink('Desconectado', false);
+  if (!trip) tb.reset();
 };
 
 async function copy(text) {
@@ -291,10 +293,11 @@ function fuelNow(t) {
 let tb = null;
 const abrirAjustes = (on) => { $('cfg').hidden = !on; };
 function nuevoTablero() {
-  if (tb) tb.destroy();
-  tb = createTablero($('dash'), { tankL, fuel: fuelNow, onAjustes: () => abrirAjustes(true),
+  tb = createTablero($('dash'), { tankL, fuel: fuelNow, mapa: true, onAjustes: () => abrirAjustes(true),
     onStop: () => { stopLive = true; if (trip) trip.stop = true; } });
-  tb.setLink(link ? 'ELM327' : 'Desconectado', !!link);
+  tb.setLink('Desconectado', false);
+  // navegador a la derecha: mapa de Misiones dentro de la app + GPS de la tablet
+  crearMapa(tb.mapSlot, { onVelocidad: (v) => tb.velGps(v) });
 }
 nuevoTablero();
 $('bBack').onclick = () => abrirAjustes(false);
@@ -317,7 +320,7 @@ async function startTrip() {
   tb.setGrabando(false);
   trip = null; showStop(false); $('bStop').onclick = () => { stopLive = true; };
   lock(false); refreshTrips();
-  if (!link) nuevoTablero(); // desconectado: el tablero vuelve a cero
+  if (!link) { tb.reset(); tb.setLink('Desconectado', false); } // desconectado: el tablero vuelve a cero
 }
 $('bTrip').onclick = () => { abrirAjustes(false); if (!trip) startTrip(); };
 
