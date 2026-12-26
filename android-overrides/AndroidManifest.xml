@@ -44,6 +44,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Vincular la telemetria desde el QR de Flota: s10diag://telemetria?t=TOKEN -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="s10diag" android:host="telemetria" />
+            </intent-filter>
         </activity>
 
         <!-- Exportar CSV: comparte solo archivos de la carpeta export/ de la cache privada -->

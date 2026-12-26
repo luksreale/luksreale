@@ -7,6 +7,7 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { createTablero } from './tablero.js';
 import { crearTelemetria } from './telemetria.js';
+import { App as CapApp } from '@capacitor/app';
 import { crearMapa } from './mapa.js';
 import fotoS10 from './assets/s10.png';
 import fotoS10Atras from './assets/s10-atras.png';
@@ -312,6 +313,17 @@ function pintarTlm(s) {
   $('bTlmYa').onclick = () => tlm.enviar();
   pintarTlm(s);
 }
+// Enlace del QR de Flota: pide confirmacion y deja la telemetria cargada y activada.
+function vincular(url) {
+  const tok = /^s10diag:\/\/telemetria\/?\?t=(tlm_[A-Za-z0-9_-]{32})$/.exec(url || '')?.[1];
+  if (!tok || tok === tlm.estado().token && tlm.estado().activa) return;
+  if (!confirm('¿Activar la telemetria en este equipo? Va a enviar ubicacion y datos del motor al software de mecanica mientras la app este en pantalla.')) return;
+  tlm.configurar({ activa: true, token: tok });
+  $('tlmOn').checked = true; $('tlmTok').value = ''; $('tlmTok').placeholder = tok.slice(0, 8) + '… (guardado)';
+  prog('Telemetría activada.');
+}
+CapApp.addListener('appUrlOpen', (e) => vincular(e.url));
+CapApp.getLaunchUrl().then((r) => vincular(r?.url)).catch(() => {});
 
 // La app abre directo en el tablero (en cero hasta conectar). El engranaje abre la conexion y los ajustes.
 let tb = null;
