@@ -11,7 +11,7 @@ export const URL_INGEST = 'https://mecanica.bsynk.com/api/telemetria/v1/ingest';
 const TOKEN_RE = /^tlm_[A-Za-z0-9_-]{32}$/;
 const MAX_COLA = 200000;      // ~2 semanas de uso; despues se descarta lo mas viejo
 const POR_LOTE = 500;
-const CADA_MS = 30000;        // intento de envio
+const CADA_MS = 10000;        // intento de envio: cada 10 s, para que el mapa del superadmin se vea en vivo
 const FRENADA = -12, ACELERACION = 9; // km/h por segundo (~3,3 y 2,5 m/s2)
 
 // ---- cola local (IndexedDB aparte de la de viajes)
