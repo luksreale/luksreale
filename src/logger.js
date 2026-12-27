@@ -103,7 +103,7 @@ export const VIGENCIA = { rapido: 8000, lento: 45000 };
 const median = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
 
 export class TripLogger {
-  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.onVel = opts.onVel || (() => {}); this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; this.varPrev = opts.varPrev || []; }
+  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.onRapido = opts.onRapido || (() => {}); this.cadaRapida = opts.cadaRapida ?? 800; this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; this.varPrev = opts.varPrev || []; }
   async run() {
     const sup = supportedSet(this.diag);
     const fast = FAST.filter((p) => sup.has(p)), slow = SLOW.filter((p) => sup.has(p));
@@ -121,16 +121,27 @@ export class TripLogger {
     for (const x of extra) { x.n = 0; x.changed = false; x.last = undefined; }
     // vigilancia rapida de los posibles PIDs de referencia 5 V: 2 por vuelta (cada uno ~cada 2 s)
     const wx = extra.filter((x) => x.watch), wbase = {}, wnull = {}; let wi = 0;
+    // Velocidad y RPM no esperan a que termine la vuelta (con muchos PIDs tarda varios segundos):
+    // antes de cada otro pedido se releen si ya paso el plazo.
+    let ultRapida = 0, anotarRapida = () => {};
+    const rapidas = async () => {
+      if (this.stop || Date.now() - ultRapida < this.cadaRapida) return;
+      ultRapida = Date.now();
+      for (const p of [0x0D, 0x0C]) if (fast.includes(p)) {
+        const v = await readAny(this.diag, p);
+        if (v !== null && !(p === 0x0D && v === 255)) { anotarRapida({ [p]: v }); this.onRapido(p, v, Date.now()); }
+      }
+    };
     const readWatch = async () => {
       for (let k = 0; k < 1 && wx.length && !this.stop; k++) {
         const x = wx[wi++ % wx.length]; if ((wnull[x.k] || 0) >= 3) continue; // el ECM no lo tiene
-        const v = await x.read(); xv[x.k] = v;
+        await rapidas(); const v = await x.read(); xv[x.k] = v;
         if (typeof v !== 'number') { wnull[x.k] = (wnull[x.k] || 0) + 1; continue; }
         wnull[x.k] = 0; const b = (wbase[x.k] ||= []); if (b.length < 5) b.push(v);
       }
     };
     const hot = (x) => !x.watch && ( x.changed || x.n < 2 || varPrev.has(x.k));
-    const readX = async (x) => { const v = await x.read(); if (x.n && v != null && x.last != null && v !== x.last) x.changed = true; if (v != null) x.last = v; x.n++; xv[x.k] = v; };
+    const readX = async (x) => { await rapidas(); const v = await x.read(); if (x.n && v != null && x.last != null && v !== x.last) x.changed = true; if (v != null) x.last = v; x.n++; xv[x.k] = v; };
     let xi = 0, nextRv = 0, rv = null, rows = [], block = 0;
     const flushRows = async () => { if (!rows.length) return; const r = rows; rows = []; trip.filas += r.length; await saveRows(trip.id, block++, r).catch(() => {}); };
     const pushRow = (vals, now) => rows.push([now - t0, ...pids.map((p) => vals[p] ?? null), ...extra.map((x) => xv[x.k] ?? null), rv]);
@@ -142,6 +153,7 @@ export class TripLogger {
     const visto = {}; // cuando se leyo bien por ultima vez
     const anotar = (vals) => { const t = Date.now(); for (const [p, v] of Object.entries(vals)) if (v !== null) { cur[p] = v; visto[p] = t; } };
     const vencer = () => { const t = Date.now(); for (const p of pids) if (cur[p] != null && t - visto[p] > (fast.includes(p) ? this.vigencia.rapido : this.vigencia.lento)) cur[p] = null; };
+    anotarRapida = anotar;
     let mudas = 0; // vueltas seguidas sin que la camioneta conteste nada
     try {
       await this.diag.probarRapido?.();
@@ -172,15 +184,14 @@ export class TripLogger {
       }
       const fresh = {};
       try {
-        for (const p of fast) { if (this.stop) break; fresh[p] = await readAny(this.diag, p); }
-        for (let k = 0; k < 1 && slow.length && !this.stop; k++) { const p = slow[si++ % slow.length]; fresh[p] = await readAny(this.diag, p); }
+        for (const p of fast) { if (this.stop) break; if (p !== 0x0D && p !== 0x0C) await rapidas(); fresh[p] = await readAny(this.diag, p); if (p === 0x0D) ultRapida = Date.now(); }
+        for (let k = 0; k < 1 && slow.length && !this.stop; k++) { const p = slow[si++ % slow.length]; await rapidas(); fresh[p] = await readAny(this.diag, p); }
         // PIDs extra: los que cambian (o todavia no se sabe) se leen seguido; los que quedaron fijos
         // en este viaje y en los anteriores, uno cada 5 vueltas. Asi 375 PIDs GM no frenan a los utiles.
-        for (let k = 0, g = 0; k < 2 && g < extra.length && !this.stop; g++) { const x = extra[xi++ % extra.length]; if (!hot(x)) continue; await readX(x); k++; }
+        for (let k = 0, g = 0; k < 1 && g < extra.length && !this.stop; g++) { const x = extra[xi++ % extra.length]; if (!hot(x)) continue; await readX(x); k++; }
         if (++loopN % 5 === 0 && extra.length && !this.stop) for (let g = 0; g < extra.length; g++) { const x = extra[ci++ % extra.length]; if (hot(x) || x.watch) continue; await readX(x); break; }
         await readWatch();
-        // la velocidad se relee al final de la vuelta: una sola lectura por vuelta se ve a saltos
-        if (fast.includes(0x0D) && !this.stop) { const v = await readAny(this.diag, 0x0D); if (v !== null && v !== 255) this.onVel(v, Date.now()); }
+        await rapidas();
         if (Date.now() > nextRv && !this.stop) { nextRv = Date.now() + 10000; const v = parseFloat(String((await this.diag.e.cmd('ATRV')).join(''))); rv = Number.isFinite(v) ? v : null; }
         if (fallos) { fallos = 0; this.onLink(true); }
       } catch (e) {

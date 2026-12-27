@@ -356,7 +356,8 @@ export function createTablero(root, opts = {}) {
     update, setVista, setProximidad, evento,
     // devuelve la velocidad que se esta mostrando, para que el mapa muestre la misma
     velGps(kmh, precision) { veloc.gps(kmh, precision); return veloc.valor(); },
-    velObd(kmh, ts) { veloc.obd(kmh, ts); },
+    // velocidad (0D) y RPM (0C) que llegan entre vuelta y vuelta
+    rapido(pid, v, ts) { if (pid === 0x0D) veloc.obd(v, ts); else target.rpm = v; },
     reset() { veloc.borrar(); vistos.clear(); target.spd = null; update({ inicio: new Date().toISOString(), km: 0, eventos: [], ultimo: {} }); },
     setGrabando(on) { $('tb_stop').hidden = !on || !opts.onStop; },
     mapSlot: $('tb_mapslot'), camSlot: $('tb_camslot'),

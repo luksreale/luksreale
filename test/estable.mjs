@@ -29,9 +29,10 @@ const t = {
   write: async (v) => {
     if (roto) throw new Error('Not connected');
     const c = v.trim(), r = contestar(c) + '\r\r>';
+    if (c.startsWith('010D')) pedidosVel.push(Date.now());
     n++;
     if (falla.perder && c.startsWith('01') && n % 17 === 0) return;           // pedido sin respuesta
-    const demora = falla.tarde && c.startsWith('01') && n % 13 === 0 ? 2700 : 5; // llega despues del plazo
+    const demora = falla.tarde && c.startsWith('01') && n % 13 === 0 ? 2700 : falla.lento ? 250 : 5; // llega despues del plazo
     setTimeout(() => lista.push(r), demora);
   },
   read: async () => { if (roto) throw new Error('Not connected'); return lista.splice(0).join(''); },
@@ -40,7 +41,7 @@ const t = {
 const diag = new Diag(new ELM(t));
 await diag.init();
 diag.sup = { '7E8': new Set([0x0C, 0x0D, 0x0B, 0x49, 0x4A, 0x23, 0x05, 0x2F, 0x42, 0x04, 0x33, 0x2C, 0x2D, 0x6A]) };
-const vueltas = [];
+const vueltas = [], pedidosVel = [];
 const log = new TripLogger(diag, (trip) => vueltas.push({ t: Date.now(), rpm: trip.ultimo?.[0x0C] ?? null, v: trip.ultimo?.[0x0D] ?? null }), {
   reconnect: async () => { if (roto) { reconexiones++; if (reconexiones >= 2) roto = false; else throw new Error('sin adaptador'); } },
 });
@@ -56,6 +57,13 @@ const tramo = async (nombre, ms, hacer, revisar) => {
   revisar?.(tr, sinDato);
 };
 await tramo('normal', 2000, () => {}, (tr, s) => { if (tr.length < 10 || s) problemas.push('normal inestable'); });
+// adaptador lento (cuatro pedidos por segundo): la velocidad no puede esperar la vuelta entera
+pedidosVel.length = 0;
+await tramo('adaptador lento', 10000, () => { falla.lento = true; });
+falla.lento = false;
+const hueco = Math.max(...pedidosVel.slice(1).map((x, i) => x - pedidosVel[i]));
+console.log(`velocidad: ${pedidosVel.length} pedidos, hueco maximo ${hueco} ms`);
+if (hueco > 1500) problemas.push('la velocidad llega a saltos');
 await tramo('respuestas tardias y perdidas', 25000, () => { falla.tarde = falla.perder = true; }, (tr, s) => { if (s) problemas.push('parpadea con respuestas tardias'); });
 falla.tarde = falla.perder = false;
 await tramo('ELM reiniciado', 20000, () => { cabeceras = false; }, (tr) => { if (tr.at(-1)?.rpm !== 750) problemas.push('no se recupera del reinicio del ELM'); });

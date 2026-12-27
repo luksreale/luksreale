@@ -398,7 +398,7 @@ async function startTrip() {
   trip = new TripLogger(diag, (t, ev) => { tb.update(t, ev); tlm.obd(t, ev); }, { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
     varPrev: (() => { try { return JSON.parse(store.get('xvar') || '[]'); } catch { return []; } })(),
     reconnect: () => link?.reconnect(),
-    onVel: (v, t) => tb.velObd(v, t),
+    onRapido: (p, v, t) => tb.rapido(p, v, t),
     onLink: (ok) => { if (!link) return; setStatus(ok ? 'Conectado' : 'Reconectando'); tb.setLink(ok ? 'ELM327' : 'Reconectando…', ok); prog(ok ? 'Conexión recuperada.' : 'Se cortó la conexión con el adaptador. Reintentando solo…'); } });
   $('bStop').onclick = () => { stopLive = true; if (trip) trip.stop = true; };
   prog('Grabando viaje: dejá la app abierta, en pantalla y con cargador. Tocá Detener al llegar.');
