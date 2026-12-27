@@ -75,4 +75,6 @@ jobs:
           tag_name: apk-${{ github.run_number }}
           name: S10Diag build ${{ github.run_number }}
           files: S10Diag.apk
-          prerelease: ${{ github.ref != 'refs/heads/main' }}
+          # el QR de Flota descarga releases/latest: cada APK compilado pasa a ser el ultimo
+          prerelease: false
+          make_latest: 'true'
