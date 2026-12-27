@@ -165,8 +165,8 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
       if (Math.hypot(dx, dy) > 0.00003) rumbo = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
     }
     last = ll; vel = v ?? 0; prec = c.accuracy ?? 99;
-    q('mp_vel').hidden = v == null; q('mp_v').textContent = Math.round(vel);
-    if (onVelocidad && v != null) onVelocidad(v);
+    const ver = onVelocidad ? onVelocidad(v, c.accuracy) : v;
+    q('mp_vel').hidden = ver == null; q('mp_v').textContent = Math.round(ver ?? 0);
     if (onPosicion) onPosicion(c, p.timestamp || Date.now());
     mover(ll, false);
     if (navegando) guiar(ll);

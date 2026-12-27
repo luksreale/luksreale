@@ -18,6 +18,7 @@ jobs:
       - run: node test/sim.mjs | tee sim.txt && ! grep -q "NO BLOQUEO" sim.txt
       - run: node test/ruteo.mjs
       - run: node test/estable.mjs
+      - run: node test/velocidad.mjs
       # Mapa de Misiones sin internet: recorte de OpenStreetMap (Protomaps) + letras e iconos del mapa.
       # Si falla, la app se compila igual y el navegador avisa que no tiene mapa.
       - name: Mapa offline de Misiones

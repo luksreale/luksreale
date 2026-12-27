@@ -1,3 +1,4 @@
+import { crearVelocidad } from './velocidad.js';
 // Tablero digital S10 Diag, estilo pantalla de auto electrico: minimalista, oscuro, para tablet horizontal.
 // Modulo sin dependencias: lo usa main.js con los datos de TripLogger, o el simulador
 // cuando no hay ELM327. Solo dibuja: no habla con el adaptador.
@@ -241,13 +242,18 @@ export function createTablero(root, opts = {}) {
   }
 
   const shown = { spd: 0, rpm: 0 }, target = { spd: null, rpm: null };
-  let raf = 0, alive = true, lastEv = null, lastEvT = 0, trip0 = null, obdT = 0;
+  const veloc = crearVelocidad();
+  let antes = 0;
+  let raf = 0, alive = true, lastEv = null, lastEvT = 0, trip0 = null;
   const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const lane = root.querySelector('.tb-rear .lane');
   let off = 0;
-  const frame = () => {
+  const frame = (ahora = 0) => {
     if (!alive) return;
-    for (const k of ['spd', 'rpm']) if (target[k] != null) shown[k] += (target[k] - shown[k]) * (reduce ? 1 : 0.18);
+    // mismo suavizado con la pantalla rapida o lenta
+    const paso = reduce ? 1 : 1 - Math.exp(-Math.min(200, ahora - antes) / 350); antes = ahora;
+    target.spd = veloc.valor();
+    for (const k of ['spd', 'rpm']) if (target[k] != null) shown[k] += (target[k] - shown[k]) * paso;
     $('tb_spd').textContent = target.spd == null ? '–' : String(Math.round(shown.spd));
     $('tb_rpm').textContent = target.rpm == null ? '–' : fmt(Math.round(shown.rpm / 10) * 10);
     // marcas del carril que avanzan con la velocidad
@@ -273,8 +279,8 @@ export function createTablero(root, opts = {}) {
     if (!alive || !trip) return;
     trip0 = trip;
     const u = trip.ultimo || {}, rpm = u[0x0C], spd = u[0x0D];
-    if (spd != null) obdT = Date.now();
-    target.spd = spd ?? (Date.now() - obdT < 3000 ? target.spd : null); target.rpm = rpm ?? null;
+    veloc.obd(spd, trip.velT);
+    target.rpm = rpm ?? null;
     const boost = u[0x0B] != null && u.baro != null ? (u[0x0B] - u.baro) / 100 : null;
     const lvlV = (v) => (v > 15 ? 'bad' : (rpm > 500 && v < 13) || (!(rpm > 0) && v < 12) ? 'warn' : '');
     const lt = setCell('temp', u[0x05] ?? null, 40, 120, 0, lvlT);
@@ -348,9 +354,10 @@ export function createTablero(root, opts = {}) {
 
   return {
     update, setVista, setProximidad, evento,
-    // velocidad del GPS: se usa solo si el ELM327 no mando velocidad en los ultimos 3 s
-    velGps(kmh) { if (Date.now() - obdT > 3000) target.spd = Math.round(kmh); },
-    reset() { obdT = 0; vistos.clear(); target.spd = null; update({ inicio: new Date().toISOString(), km: 0, eventos: [], ultimo: {} }); },
+    // devuelve la velocidad que se esta mostrando, para que el mapa muestre la misma
+    velGps(kmh, precision) { veloc.gps(kmh, precision); return veloc.valor(); },
+    velObd(kmh, ts) { veloc.obd(kmh, ts); },
+    reset() { veloc.borrar(); vistos.clear(); target.spd = null; update({ inicio: new Date().toISOString(), km: 0, eventos: [], ultimo: {} }); },
     setGrabando(on) { $('tb_stop').hidden = !on || !opts.onStop; },
     mapSlot: $('tb_mapslot'), camSlot: $('tb_camslot'),
     setCamara(texto) { $('tb_camt').textContent = texto; },

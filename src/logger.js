@@ -103,7 +103,7 @@ export const VIGENCIA = { rapido: 8000, lento: 45000 };
 const median = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
 
 export class TripLogger {
-  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; this.varPrev = opts.varPrev || []; }
+  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.onVel = opts.onVel || (() => {}); this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; this.varPrev = opts.varPrev || []; }
   async run() {
     const sup = supportedSet(this.diag);
     const fast = FAST.filter((p) => sup.has(p)), slow = SLOW.filter((p) => sup.has(p));
@@ -179,6 +179,8 @@ export class TripLogger {
         for (let k = 0, g = 0; k < 2 && g < extra.length && !this.stop; g++) { const x = extra[xi++ % extra.length]; if (!hot(x)) continue; await readX(x); k++; }
         if (++loopN % 5 === 0 && extra.length && !this.stop) for (let g = 0; g < extra.length; g++) { const x = extra[ci++ % extra.length]; if (hot(x) || x.watch) continue; await readX(x); break; }
         await readWatch();
+        // la velocidad se relee al final de la vuelta: una sola lectura por vuelta se ve a saltos
+        if (fast.includes(0x0D) && !this.stop) { const v = await readAny(this.diag, 0x0D); if (v !== null && v !== 255) this.onVel(v, Date.now()); }
         if (Date.now() > nextRv && !this.stop) { nextRv = Date.now() + 10000; const v = parseFloat(String((await this.diag.e.cmd('ATRV')).join(''))); rv = Number.isFinite(v) ? v : null; }
         if (fallos) { fallos = 0; this.onLink(true); }
       } catch (e) {
@@ -188,7 +190,7 @@ export class TripLogger {
         fallos++;
         await flushRows(); await saveTrip(trip).catch(() => {});
         this.onLink(false);
-        vencer(); trip.ultimo = { ...cur, baro }; this.ui(trip);
+        vencer(); trip.ultimo = { ...cur, baro }; trip.velT = visto[0x0D]; this.ui(trip);
         await sleep(Math.min(1000 * fallos, 8000));
         if (this.stop) break;
         try { await this.reconnect?.(); await this.diag.setup?.(); } catch {}
@@ -206,7 +208,7 @@ export class TripLogger {
       if (keyOff) {
         trip.contacto_cortado = (trip.contacto_cortado || 0) + 1;
         pushRow({ ...cur, ...fresh }, Date.now()); // se graba igual (sirve ver como se apagan los sensores)
-        vencer(); trip.ultimo = { ...cur, baro }; this.ui(trip);
+        vencer(); trip.ultimo = { ...cur, baro }; trip.velT = visto[0x0D]; this.ui(trip);
         // nada contesta: contacto cortado o adaptador reiniciado. Reconfigurarlo no molesta al auto.
         if (mudas === 3 || (mudas && mudas % 15 === 0)) { try { await this.diag.setup?.(); } catch {} }
         continue;
@@ -239,6 +241,7 @@ export class TripLogger {
       ring.push(row); if (ring.length > RING) ring.shift();
       prev = { ...cur };
       trip.ultimo = { ...cur, baro, ref5v: wx.map((x) => xv[x.k]).filter((v) => typeof v === 'number').map((v) => Math.round(v * 500 / 255) / 100) };
+      trip.velT = visto[0x0D];
       if (now > nextDtc) {
         nextDtc = now + DTC_EVERY_MS;
         const dt = await readDtcs(this.diag).catch(() => null), mil = await readMil(this.diag).catch(() => null);

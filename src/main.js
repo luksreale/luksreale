@@ -14,9 +14,10 @@ import fotoS10Atras from './assets/s10-atras.png';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.13';
+const VERSION = '0.9.14';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
 let link = null, elm = null, diag = null, stopLive = false, busy = false, report = '';
 
@@ -61,6 +62,7 @@ const short = (u) => u.slice(4, 8).toLowerCase();
 
 async function bleOpen(id) {
   await bleInit();
+  await BleClient.getDevices([id]).catch(() => {});
   const conectar = () => BleClient.connect(id, () => { if (link && link.id === id) { prog('Se cortó la conexión Bluetooth.'); setStatus('Desconectado'); } }, { timeout: 15000 });
   await conectar();
   const svcs = (await BleClient.getServices(id)).filter((s) => !STD_SVC.test(s.uuid))
@@ -99,7 +101,9 @@ async function bleOpen(id) {
 }
 
 async function sppOpen(mac) {
-  await BT.connect({ address: mac }); // el plugin no implementa connectInsecure en Android
+  // el plugin no implementa connectInsecure en Android. Con limite de tiempo: a veces no contesta nunca
+  await Promise.race([BT.connect({ address: mac }), sleep(20000).then(() => { throw new Error('el adaptador no contesta'); })])
+    .catch(async (e) => { await BT.disconnect({ address: mac }).catch(() => {}); throw e; });
   // Si una lectura/escritura falla (p.ej. se corto el Bluetooth), se reconecta y se reintenta.
   // Una sola reconexion a la vez: varios intentos simultaneos saturaban el telefono.
   // El ELM sigue alimentado por la camioneta, asi que conserva la configuracion AT.
@@ -146,6 +150,8 @@ function bleScan(ms) {
 $('bScan').onclick = async () => {
   // scan() / initialize() piden el permiso "Dispositivos cercanos" si falta.
   $('bScan').disabled = true;
+  autoOff = true; await intento;
+  if (link) { $('bScan').disabled = false; return; }
   try {
     prog('Buscando Bluetooth LE (5 s)... El ELM tiene que estar enchufado y con contacto puesto.');
     const ble = await bleScan(5000);
@@ -161,22 +167,30 @@ $('bScan').onclick = async () => {
       document.querySelectorAll('.dev').forEach((x) => x.classList.remove('sel'));
       el.classList.add('sel'); $('mac').value = el.dataset.a; kind = el.dataset.k;
     }));
-    const first = document.querySelector('.dev'); if (first && list.length && looksElm(list[0].name)) first.click();
+    const elms = list.filter((d) => looksElm(d.name));
+    if (elms.length) document.querySelector('.dev').click();
     const err = ble.err || sppErr;
     prog(err && !list.length ? btError(err, 'Error buscando')
       : list.length ? 'Elegí tu adaptador (suele llamarse OBDII) y tocá Conectar.' : '');
+    // un solo adaptador a la vista: se conecta sin pedir nada mas
+    if (elms.length === 1) await $('bConn').onclick();
   } catch (e) { prog(btError(e, 'Error buscando')); }
-  finally { $('bScan').disabled = false; }
+  finally { $('bScan').disabled = false; if (!link && !$('devs').querySelector('.dev')) autoConectar(); }
 };
 
-$('bConn').onclick = async () => {
-  let conectado = false;
-  const mac = $('mac').value.trim().toUpperCase();
-  if (!MAC_RE.test(mac)) return prog('MAC inválida.');
+// ---- Conexion. Con un adaptador ya usado la app se conecta sola y sigue intentando
+// (p.ej. si se abre antes de poner el contacto). "Desconectar" corta los intentos.
+let autoOff = false, autoActivo = false, intento = null;
+const ESPERAS = [3, 5, 8, 12, 20, 30]; // segundos entre intentos
+function conectar(mac, tipo, auto) {
+  return (intento ||= hacerConexion(mac, tipo, auto).finally(() => { intento = null; }));
+}
+async function hacerConexion(mac, tipo, auto) {
   try {
-    prog(`Conectando (${kind === 'ble' ? 'BLE' : 'clásico'})...`);
-    link = kind === 'ble' ? await bleOpen(mac) : await sppOpen(mac);
-    store.set('mac', mac); store.set('kind', kind);
+    prog(auto ? 'Buscando tu adaptador...' : `Conectando (${tipo === 'ble' ? 'BLE' : 'clásico'})...`);
+    setStatus('Conectando'); tb.setLink('Conectando…', false);
+    link = tipo === 'ble' ? await bleOpen(mac) : await sppOpen(mac);
+    store.set('mac', mac); store.set('kind', tipo);
     elm = new ELM(link.transport);
     diag = new Diag(elm, prog);
     lock(true);
@@ -184,18 +198,44 @@ $('bConn').onclick = async () => {
     await diag.supported();
     try { await diag.info(); } catch {}
     $('veh').innerHTML = vehicleCard(diag.r);
-    setStatus('Conectado'); tb.setLink('ELM327', true); conectado = true;
+    setStatus('Conectado'); tb.setLink('ELM327', true);
     $('conn').hidden = true; $('acts').hidden = false;
     prog('');
   } catch (e) {
     const m = btError(e, 'No se pudo conectar');
-    prog(kind === 'spp' && /failed to connect/i.test(m)
-      ? 'No se pudo conectar por Bluetooth clásico. Si tu ELM es BLE, tocá Buscar y elegí el que dice BLE; si es clásico, vinculalo en Ajustes > Bluetooth con PIN 1234 (o 0000).' : m);
     if (link) { try { await link.close(); } catch {} link = null; }
-    setStatus('Desconectado');
+    setStatus('Desconectado'); tb.setLink(auto ? 'Buscando ELM327…' : 'Desconectado', false);
+    prog(auto ? `${m}. Reintento solo en unos segundos.`
+      : tipo === 'spp' && /failed to connect/i.test(m)
+        ? 'No se pudo conectar por Bluetooth clásico. Si tu ELM es BLE, tocá Buscar y elegí el que dice BLE; si es clásico, vinculalo en Ajustes > Bluetooth con PIN 1234 (o 0000).' : m);
+    lock(false);
+    return false;
   }
-  finally { lock(false); }
-  if (conectado) { abrirAjustes(false); startTrip(); }
+  lock(false); abrirAjustes(false); startTrip();
+  return true;
+}
+async function autoConectar() {
+  autoOff = false;
+  if (autoActivo) return;
+  autoActivo = true;
+  for (let i = 0; !autoOff && !link; i++) {
+    await whileHidden();
+    const mac = store.get('mac');
+    if (!mac || autoOff || link) break;
+    if (await conectar(mac, store.get('kind') || 'spp', true)) break;
+    const espera = ESPERAS[Math.min(i, ESPERAS.length - 1)] * 5;
+    for (let j = 0; j < espera && !autoOff && !link; j++) await sleep(200);
+  }
+  autoActivo = false;
+  if (!link) tb.setLink('Desconectado', false);
+}
+
+$('bConn').onclick = async () => {
+  const mac = $('mac').value.trim().toUpperCase();
+  if (!MAC_RE.test(mac)) return prog('MAC inválida.');
+  autoOff = true; await intento;
+  if (link) return;
+  if (!(await conectar(mac, kind, false))) autoConectar();
 };
 
 $('bFull').onclick = async () => {
@@ -268,7 +308,7 @@ $('b5v').onclick = () => live(LIVE_5V, 'Sensores 5V');
 $('bStop').onclick = () => { stopLive = true; };
 
 $('bDisc').onclick = async () => {
-  stopLive = true; if (trip) trip.stop = true;
+  autoOff = true; stopLive = true; if (trip) trip.stop = true;
   try { if (link) await link.close(); } catch {}
   link = null; $('acts').hidden = true; $('conn').hidden = false; $('live').hidden = true; $('out').hidden = true; showStop(false); setStatus('Desconectado'); prog('');
   tb.setLink('Desconectado', false);
@@ -344,7 +384,7 @@ function nuevoTablero() {
   tb.setLink('Desconectado', false);
   // navegador a la derecha: mapa de Misiones dentro de la app + GPS de la tablet
   // (cada posicion tambien va a la telemetria, si esta activada)
-  crearMapa(tb.mapSlot, { onVelocidad: (v) => tb.velGps(v), onPosicion: (c, ts) => tlm.posicion(c, ts) });
+  crearMapa(tb.mapSlot, { onVelocidad: (v, p) => tb.velGps(v, p), onPosicion: (c, ts) => tlm.posicion(c, ts) });
 }
 nuevoTablero();
 $('bBack').onclick = () => abrirAjustes(false);
@@ -358,6 +398,7 @@ async function startTrip() {
   trip = new TripLogger(diag, (t, ev) => { tb.update(t, ev); tlm.obd(t, ev); }, { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
     varPrev: (() => { try { return JSON.parse(store.get('xvar') || '[]'); } catch { return []; } })(),
     reconnect: () => link?.reconnect(),
+    onVel: (v, t) => tb.velObd(v, t),
     onLink: (ok) => { if (!link) return; setStatus(ok ? 'Conectado' : 'Reconectando'); tb.setLink(ok ? 'ELM327' : 'Reconectando…', ok); prog(ok ? 'Conexión recuperada.' : 'Se cortó la conexión con el adaptador. Reintentando solo…'); } });
   $('bStop').onclick = () => { stopLive = true; if (trip) trip.stop = true; };
   prog('Grabando viaje: dejá la app abierta, en pantalla y con cargador. Tocá Detener al llegar.');
@@ -458,3 +499,4 @@ $('bClr').onclick = async () => {
   if (!confirm('¿Borrar todos los viajes guardados?')) return;
   try { await clearTrips(); prog('Registros borrados.'); refreshTrips(); } catch (e) { prog('Error: ' + e.message); }
 };
+autoConectar();
