@@ -33,8 +33,10 @@ export function fixFuelInReport(r) {
 
 export const supportedSet = (diag) => { const s = new Set(); for (const v of Object.values(diag.sup)) v.forEach((x) => s.add(x)); return s; };
 
+// Respuesta de un solo cuadro CAN: se puede pedir con "1" al final (ver Diag.probarRapido).
+const UN_CUADRO = new Set([0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x23, 0x2C, 0x2D, 0x2F, 0x33, 0x42, 0x49, 0x4A]);
 export async function readAny(diag, pid) {
-  for (const msgs of Object.values(await diag.q('01' + hx(pid, 2), 1500))) for (const m of msgs)
+  for (const msgs of Object.values(await diag.q('01' + hx(pid, 2) + (diag.rapido && UN_CUADRO.has(pid) ? '1' : ''), 2500))) for (const m of msgs)
     if (m.length > 2 && m[0] === 0x41 && m[1] === pid) { try { const v = ALL[pid][2](m.slice(2)); return v == null ? null : r2(v); } catch {} }
   return null;
 }
@@ -125,7 +127,7 @@ export const pidName = (p) => (ALL[p] ? ALL[p][0] : `PID 01${hx(p, 2)} (bruto)`)
 // PID sin decodificador: se guardan los bytes en hexadecimal para analizarlos despues
 export async function readPidAny(diag, pid) {
   if (ALL[pid]) return readAny(diag, pid);
-  for (const msgs of Object.values(await diag.q('01' + hx(pid, 2), 1500))) for (const m of msgs)
+  for (const msgs of Object.values(await diag.q('01' + hx(pid, 2), 2500))) for (const m of msgs)
     if (m.length > 2 && m[0] === 0x41 && m[1] === pid) return [...m.slice(2)].map((b) => hx(b, 2)).join('');
   return null;
 }
@@ -135,7 +137,7 @@ export async function readPidAny(diag, pid) {
 // Valor: 1-4 bytes como numero entero sin escala (la escala se deduce despues comparando con
 // el comportamiento del motor); mas largos, en hexadecimal.
 const didVal = (d) => (d.length <= 4 ? d.reduce((a, b) => a * 256 + b, 0) : [...d].map((b) => hx(b, 2)).join(''));
-export async function readDid(diag, did, timeout = 1500) {
+export async function readDid(diag, did, timeout = 2500) {
   const hi = did >> 8, lo = did & 0xFF;
   for (const msgs of Object.values(await diag.q('22' + hx(did, 4), timeout))) for (const m of msgs)
     if (m.length > 3 && m[0] === 0x62 && m[1] === hi && m[2] === lo) return didVal(m.slice(3));

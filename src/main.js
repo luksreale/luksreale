@@ -14,7 +14,7 @@ import fotoS10Atras from './assets/s10-atras.png';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.8';
+const VERSION = '0.9.12';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
@@ -61,7 +61,8 @@ const short = (u) => u.slice(4, 8).toLowerCase();
 
 async function bleOpen(id) {
   await bleInit();
-  await BleClient.connect(id, () => { if (link && link.id === id) { prog('Se cortó la conexión Bluetooth.'); setStatus('Desconectado'); } }, { timeout: 15000 });
+  const conectar = () => BleClient.connect(id, () => { if (link && link.id === id) { prog('Se cortó la conexión Bluetooth.'); setStatus('Desconectado'); } }, { timeout: 15000 });
+  await conectar();
   const svcs = (await BleClient.getServices(id)).filter((s) => !STD_SVC.test(s.uuid))
     .sort((a, b) => ((PREF_SVC.indexOf(short(a.uuid)) + 1 || 99) - (PREF_SVC.indexOf(short(b.uuid)) + 1 || 99)));
   let svc, rx, tx;
@@ -72,7 +73,9 @@ async function bleOpen(id) {
   }
   if (!svc) { await BleClient.disconnect(id).catch(() => {}); throw new Error('ese equipo BLE no tiene un canal serie de ELM327'); }
   let buf = '';
-  await BleClient.startNotifications(id, svc, rx.uuid, (dv) => { buf += dataViewToText(dv); });
+  const escuchar = () => BleClient.startNotifications(id, svc, rx.uuid, (dv) => { buf += dataViewToText(dv); });
+  await escuchar();
+  let cerrado = false;
   const noResp = !tx.properties.write;
   return {
     kind: 'ble', id,
@@ -86,7 +89,12 @@ async function bleOpen(id) {
       },
       read: async () => { const x = buf; buf = ''; return x; },
     },
-    close: async () => { await BleClient.stopNotifications(id, svc, rx.uuid).catch(() => {}); await BleClient.disconnect(id); },
+    reconnect: async () => {
+      if (cerrado) return;
+      await BleClient.disconnect(id).catch(() => {});
+      await conectar(); buf = ''; await escuchar();
+    },
+    close: async () => { cerrado = true; await BleClient.stopNotifications(id, svc, rx.uuid).catch(() => {}); await BleClient.disconnect(id); },
   };
 }
 
@@ -95,8 +103,9 @@ async function sppOpen(mac) {
   // Si una lectura/escritura falla (p.ej. se corto el Bluetooth), se reconecta y se reintenta.
   // Una sola reconexion a la vez: varios intentos simultaneos saturaban el telefono.
   // El ELM sigue alimentado por la camioneta, asi que conserva la configuracion AT.
-  let reconnecting = null;
+  let reconnecting = null, cerrado = false;
   const reconnect = () => (reconnecting ||= (async () => {
+    if (cerrado) throw new Error('desconectado');
     prog('Reconectando Bluetooth...');
     try { await BT.disconnect({ address: mac }); } catch {}
     await BT.connect({ address: mac });
@@ -117,7 +126,8 @@ async function sppOpen(mac) {
       write: (v) => retry(() => BT.write({ address: mac, value: v })),
       read: () => retry(async () => (await BT.read({ address: mac })).value || ''),
     },
-    close: () => BT.disconnect({ address: mac }),
+    reconnect,
+    close: () => { cerrado = true; return BT.disconnect({ address: mac }); },
   };
 }
 
@@ -346,7 +356,9 @@ async function startTrip() {
   await refreshTrips();
   tb.setGrabando(true);
   trip = new TripLogger(diag, (t, ev) => { tb.update(t, ev); tlm.obd(t, ev); }, { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
-    varPrev: (() => { try { return JSON.parse(store.get('xvar') || '[]'); } catch { return []; } })() });
+    varPrev: (() => { try { return JSON.parse(store.get('xvar') || '[]'); } catch { return []; } })(),
+    reconnect: () => link?.reconnect(),
+    onLink: (ok) => { if (!link) return; setStatus(ok ? 'Conectado' : 'Reconectando'); tb.setLink(ok ? 'ELM327' : 'Reconectando…', ok); prog(ok ? 'Conexión recuperada.' : 'Se cortó la conexión con el adaptador. Reintentando solo…'); } });
   $('bStop').onclick = () => { stopLive = true; if (trip) trip.stop = true; };
   prog('Grabando viaje: dejá la app abierta, en pantalla y con cargador. Tocá Detener al llegar.');
   try { const t = await trip.run();

@@ -97,10 +97,13 @@ export const FAST = [0x0C, 0x0D, 0x0B, 0x49, 0x4A, 0x23];
 // con la escala GM x5/255 en el viaje del 18/11). Se vigilan para ver si alguno cae con el P0641.
 export const WATCH5V = [0x20D9, 0x20DF, 0x20DE];
 export const SLOW = [0x05, 0x2F, 0x42, 0x04, 0x33, 0x2C, 0x2D, 0x6A];
+// Un pedido sin respuesta no borra el dato en pantalla: se mantiene el ultimo bueno hasta esta
+// antiguedad. Pasado ese tiempo se muestra "sin dato" (y no se manda como actual a la telemetria).
+export const VIGENCIA = { rapido: 8000, lento: 45000 };
 const median = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
 
 export class TripLogger {
-  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.version = opts.version; this.varPrev = opts.varPrev || []; }
+  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; this.varPrev = opts.varPrev || []; }
   async run() {
     const sup = supportedSet(this.diag);
     const fast = FAST.filter((p) => sup.has(p)), slow = SLOW.filter((p) => sup.has(p));
@@ -119,7 +122,7 @@ export class TripLogger {
     // vigilancia rapida de los posibles PIDs de referencia 5 V: 2 por vuelta (cada uno ~cada 2 s)
     const wx = extra.filter((x) => x.watch), wbase = {}, wnull = {}; let wi = 0;
     const readWatch = async () => {
-      for (let k = 0; k < 2 && wx.length && !this.stop; k++) {
+      for (let k = 0; k < 1 && wx.length && !this.stop; k++) {
         const x = wx[wi++ % wx.length]; if ((wnull[x.k] || 0) >= 3) continue; // el ECM no lo tiene
         const v = await x.read(); xv[x.k] = v;
         if (typeof v !== 'number') { wnull[x.k] = (wnull[x.k] || 0) + 1; continue; }
@@ -131,12 +134,19 @@ export class TripLogger {
     let xi = 0, nextRv = 0, rv = null, rows = [], block = 0;
     const flushRows = async () => { if (!rows.length) return; const r = rows; rows = []; trip.filas += r.length; await saveRows(trip.id, block++, r).catch(() => {}); };
     const pushRow = (vals, now) => rows.push([now - t0, ...pids.map((p) => vals[p] ?? null), ...extra.map((x) => xv[x.k] ?? null), rv]);
-    trip.dtc_inicio = (await readDtcs(this.diag)) ?? []; trip.mil_inicio = await readMil(this.diag);
+    trip.dtc_inicio = (await readDtcs(this.diag).catch(() => null)) ?? []; trip.mil_inicio = await readMil(this.diag).catch(() => null);
     let lastDtc = trip.dtc_inicio.join(','), lastMil = trip.mil_inicio, nextDtc = Date.now() + DTC_EVERY_MS;
     const ring = []; let prev = null, pend = []; let lastSave = Date.now();
     const cur = {}; // ultimo valor conocido de cada PID
     const miss = {}; // lecturas sin respuesta seguidas por PID
-    for (const p of slow) cur[p] = await readAny(this.diag, p);
+    const visto = {}; // cuando se leyo bien por ultima vez
+    const anotar = (vals) => { const t = Date.now(); for (const [p, v] of Object.entries(vals)) if (v !== null) { cur[p] = v; visto[p] = t; } };
+    const vencer = () => { const t = Date.now(); for (const p of pids) if (cur[p] != null && t - visto[p] > (fast.includes(p) ? this.vigencia.rapido : this.vigencia.lento)) cur[p] = null; };
+    let mudas = 0; // vueltas seguidas sin que la camioneta conteste nada
+    try {
+      await this.diag.probarRapido?.();
+      for (const p of slow) anotar({ [p]: await readAny(this.diag, p) });
+    } catch {} // si fallo, el bucle reconecta
     const baro = cur[0x33] ?? null;
     // combustible: mediana de lecturas con la camioneta quieta (en movimiento el gasoil se mueve)
     const nivStart = [], nivEnd = []; let lastSpeedT = null, lastSpeed = null, si = 0;
@@ -163,19 +173,25 @@ export class TripLogger {
       const fresh = {};
       try {
         for (const p of fast) { if (this.stop) break; fresh[p] = await readAny(this.diag, p); }
-        for (let k = 0; k < 2 && slow.length && !this.stop; k++) { const p = slow[si++ % slow.length]; fresh[p] = await readAny(this.diag, p); }
+        for (let k = 0; k < 1 && slow.length && !this.stop; k++) { const p = slow[si++ % slow.length]; fresh[p] = await readAny(this.diag, p); }
         // PIDs extra: los que cambian (o todavia no se sabe) se leen seguido; los que quedaron fijos
         // en este viaje y en los anteriores, uno cada 5 vueltas. Asi 375 PIDs GM no frenan a los utiles.
-        for (let k = 0, g = 0; k < 3 && g < extra.length && !this.stop; g++) { const x = extra[xi++ % extra.length]; if (!hot(x)) continue; await readX(x); k++; }
+        for (let k = 0, g = 0; k < 2 && g < extra.length && !this.stop; g++) { const x = extra[xi++ % extra.length]; if (!hot(x)) continue; await readX(x); k++; }
         if (++loopN % 5 === 0 && extra.length && !this.stop) for (let g = 0; g < extra.length; g++) { const x = extra[ci++ % extra.length]; if (hot(x) || x.watch) continue; await readX(x); break; }
         await readWatch();
         if (Date.now() > nextRv && !this.stop) { nextRv = Date.now() + 10000; const v = parseFloat(String((await this.diag.e.cmd('ATRV')).join(''))); rv = Number.isFinite(v) ? v : null; }
-        fallos = 0;
+        if (fallos) { fallos = 0; this.onLink(true); }
       } catch (e) {
-        // corte de Bluetooth: se guarda lo grabado y se reintenta; tras 5 fallos seguidos se termina
-        if (++fallos >= 5) { await flushRows(); await saveTrip(trip).catch(() => {}); throw e; }
+        // Corte del Bluetooth o adaptador colgado: se guarda lo grabado, se reconecta y se
+        // reconfigura. No se abandona el viaje: se insiste hasta que vuelva o se toque Detener.
+        if (this.stop) break;
+        fallos++;
         await flushRows(); await saveTrip(trip).catch(() => {});
-        await sleep(2000);
+        this.onLink(false);
+        vencer(); trip.ultimo = { ...cur, baro }; this.ui(trip);
+        await sleep(Math.min(1000 * fallos, 8000));
+        if (this.stop) break;
+        try { await this.reconnect?.(); await this.diag.setup?.(); } catch {}
         continue;
       }
       if (this.stop) break;
@@ -184,14 +200,19 @@ export class TripLogger {
       // Contacto cortado: tension del modulo < 5 V o nada contesta. El ECM sigue respondiendo unos
       // segundos mientras se apaga, con valores que no sirven para alarmas, estadisticas ni codigos.
       if (fresh[0x42] != null) lowV = fresh[0x42] < 5;
-      keyOff = lowV || Object.values(fresh).every((x) => x === null);
+      const mudo = Object.values(fresh).every((x) => x === null);
+      keyOff = lowV || mudo;
+      mudas = mudo ? mudas + 1 : 0;
       if (keyOff) {
         trip.contacto_cortado = (trip.contacto_cortado || 0) + 1;
         pushRow({ ...cur, ...fresh }, Date.now()); // se graba igual (sirve ver como se apagan los sensores)
-        this.ui(trip); continue;
+        vencer(); trip.ultimo = { ...cur, baro }; this.ui(trip);
+        // nada contesta: contacto cortado o adaptador reiniciado. Reconfigurarlo no molesta al auto.
+        if (mudas === 3 || (mudas && mudas % 15 === 0)) { try { await this.diag.setup?.(); } catch {} }
+        continue;
       }
       const now = Date.now();
-      Object.assign(cur, fresh);
+      anotar(fresh); vencer();
       trip.muestras++;
       // distancia: integra la velocidad entre lecturas (trapecio), ignora huecos > 10 s
       const v = fresh[0x0D];
@@ -220,7 +241,7 @@ export class TripLogger {
       trip.ultimo = { ...cur, baro, ref5v: wx.map((x) => xv[x.k]).filter((v) => typeof v === 'number').map((v) => Math.round(v * 500 / 255) / 100) };
       if (now > nextDtc) {
         nextDtc = now + DTC_EVERY_MS;
-        const dt = await readDtcs(this.diag), mil = await readMil(this.diag);
+        const dt = await readDtcs(this.diag).catch(() => null), mil = await readMil(this.diag).catch(() => null);
         if (dt !== null && dt.join(',') !== lastDtc) event(`Codigos cambiaron: [${lastDtc}] -> [${dt.join(',')}]`);
         if (mil !== null && mil !== lastMil) event(`Testigo MIL ${mil ? 'ENCENDIO' : 'se apago'}`);
         if (dt !== null) { lastDtc = dt.join(','); trip.dtc_actual = dt; }

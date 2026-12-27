@@ -91,7 +91,7 @@ export function crearTelemetria({ version, onEstado = () => {} } = {}) {
         if (PROPIOS[pid]) p[PROPIOS[pid]] = r1(v); else obd[pid.toString(16).toUpperCase().padStart(2, '0')] = Math.round(v * 1000) / 1000;
       }
       if (Object.keys(obd).length) p.obd = obd;
-      p.motor = (m[0x0C] ?? 0) > 300 ? 1 : 0;
+      if (m[0x0C] != null) p.motor = m[0x0C] > 300 ? 1 : 0;
     }
     return p;
   }
@@ -125,7 +125,8 @@ export function crearTelemetria({ version, onEstado = () => {} } = {}) {
   function obd(trip, motivo) {
     if (!st.activa || !trip) return;
     const ts = Date.now();
-    if (trip.ultimo) { motor = trip.ultimo; motorT = ts; }
+    // solo cuenta como dato del motor si trae alguna lectura vigente (ver VIGENCIA en logger.js)
+    if (trip.ultimo) { motor = Object.entries(trip.ultimo).some(([k, v]) => Number.isFinite(Number(k)) && typeof v === 'number') ? trip.ultimo : null; motorT = ts; }
     // sin GPS (o GPS apagado): igual se guarda el motor cada 10 s
     if ((!ultGps || ts - ultGps.ts > 15000) && motor && ts - obdSinGps >= 10000) { obdSinGps = ts; encolar('p', punto(ts, null)); }
     const pos = ultGps && ts - ultGps.ts < 15000 ? { lat: ultGps.lat, lon: ultGps.lon } : {};

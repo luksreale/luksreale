@@ -20,18 +20,47 @@ export function assertSafe(cmd) {
 
 export class ELM {
   // transport: { write(str): Promise, read(): Promise<string> }
-  constructor(transport, onLog) { this.t = transport; this.log = []; this.onLog = onLog; }
-  async cmd(c, timeout = 4000) {
+  constructor(transport, onLog) { this.t = transport; this.log = []; this.onLog = onLog; this.sucio = false; this.cola = Promise.resolve(); }
+
+  // Un solo comando en el aire: dos a la vez se pisan las respuestas.
+  cmd(c, timeout = 4000) {
     const safe = assertSafe(c);
-    await this.t.read(); // descartar basura previa
-    await this.t.write(safe + '\r');
+    const run = () => this.enviar(safe, timeout);
+    const r = this.cola.then(run, run);
+    this.cola = r.catch(() => {});
+    return r;
+  }
+
+  async esperar(listo, ms) {
     let buf = '';
-    const end = Date.now() + timeout;
-    while (Date.now() < end) {
+    const end = Date.now() + ms;
+    for (;;) {
       buf += await this.t.read();
-      if (buf.includes('>')) break;
+      if (listo(buf)) return { buf, ok: true };
+      if (Date.now() >= end) return { buf, ok: false };
       await sleep(15);
     }
+  }
+
+  // Si un comando vencio sin el '>' su respuesta puede llegar tarde y quedar como respuesta del
+  // siguiente (y asi en cadena). Antes de seguir se vuelve a sincronizar con ATI, cuya respuesta
+  // es inconfundible. El primer intento puede caer mientras el ELM esta ocupado ("STOPPED").
+  async sincronizar() {
+    await this.esperar((b) => b.includes('>'), 700);
+    for (let i = 0; i < 3; i++) {
+      await this.t.read();
+      await this.t.write('ATI\r');
+      if ((await this.esperar((b) => /ELM[^>]*>/i.test(b), 1500)).ok) { this.sucio = false; return; }
+    }
+    throw new Error('El adaptador ELM327 no responde');
+  }
+
+  async enviar(safe, timeout) {
+    if (this.sucio) await this.sincronizar();
+    await this.t.read(); // descartar basura previa
+    await this.t.write(safe + '\r');
+    const { buf, ok } = await this.esperar((b) => b.includes('>'), timeout);
+    if (!ok) this.sucio = true;
     const lines = buf.replace(/>/g, '').split(/[\r\n]+/).map((l) => l.trim())
       .filter((l) => l && l.replace(/\s/g, '').toUpperCase() !== safe && !l.startsWith('SEARCHING'));
     const entry = { t: Date.now(), cmd: safe, resp: lines };
@@ -100,15 +129,29 @@ export class Diag {
   constructor(elm, progress = () => {}) { this.e = elm; this.p = progress; this.r = { fecha: new Date().toISOString() }; this.sup = {}; }
   q(c, t) { return this.e.cmd(c, t).then(parseFrames); }
 
+  // Configuracion del adaptador. Se repite si deja de entenderse: un ELM que se reinicio solo
+  // (caida de tension al arrancar el motor) vuelve con eco y sin cabeceras, y nada se puede leer.
+  async setup() {
+    for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATD0', 'ATSP' + (this.proto || '6'), 'ATAT1', 'ATST96']) await this.e.cmd(c);
+  }
+
+  // "010C1" = esperar una sola respuesta: el ELM contesta apenas llega, sin agotar la espera.
+  // Algunos clones no lo entienden, por eso se prueba antes de usarlo.
+  async probarRapido() {
+    this.rapido = false;
+    this.rapido = Object.values(await this.q('010C1', 2500)).flat().some((m) => m[0] === 0x41 && m[1] === 0x0C);
+    return this.rapido;
+  }
+
   async init() {
     this.p('Inicializando adaptador...');
     await this.e.cmd('ATZ', 5000); await sleep(800);
     const ver = await this.e.cmd('ATI');
-    for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATD0', 'ATSP6', 'ATAT1', 'ATST96']) await this.e.cmd(c);
+    await this.setup();
     this.r.adaptador = ver.join(' ');
     this.r.bateria = (await this.e.cmd('ATRV')).join(' ');
     let ok = Object.keys(await this.q('0100', 8000)).length;
-    if (!ok) { await this.e.cmd('ATSP0'); ok = Object.keys(await this.q('0100', 15000)).length; }
+    if (!ok) { this.proto = '0'; await this.e.cmd('ATSP0'); ok = Object.keys(await this.q('0100', 15000)).length; }
     if (!ok) throw new Error('La camioneta no responde. ¿Contacto puesto? ¿Adaptador bien enchufado?');
     this.r.protocolo = (await this.e.cmd('ATDPN')).join(' ');
   }
