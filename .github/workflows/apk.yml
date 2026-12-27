@@ -1,7 +1,7 @@
 name: Compilar APK
 on:
   push:
-    branches: [main]
+    branches: [main, fix/lectura-estable]
   workflow_dispatch:
 permissions:
   contents: write
