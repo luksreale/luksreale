@@ -200,3 +200,10 @@ body.dash #acts,body.dash #out,body.dash #trips,body.dash .foot{display:none}
 .back{display:grid;place-items:center;width:44px;height:44px;margin-left:-8px;border:0;border-radius:12px;background:transparent;color:var(--tx)}
 .back svg{width:24px;height:24px}
 .top{justify-content:flex-start}.top .pill{margin-left:auto}
+
+/* ---- modo claro (tema.js) */
+:root.claro{--bg:#f2f3f5;--s1:#fff;--s2:#eceef1;--s3:#dde1e6;--line:rgba(0,0,0,.11);--tx:#171a1e;--mut:#59636d;--dim:#8a939c;
+  --ac:#b97800;--ac2:#ffcf5c;--ac-ink:#1a1305;--acs:rgba(185,120,0,.14);--ok:#0f7a4f;--oks:rgba(15,122,79,.12);--warn:#8a5a00;--warns:rgba(185,120,0,.14);
+  --bad:#c62828;--bads:rgba(198,40,40,.1);--info:#1a5fb4;--infos:rgba(26,95,180,.12);color-scheme:light}
+:root.claro .top{background:rgba(255,255,255,.9)}
+select{width:100%;padding:13px 14px;border-radius:var(--r2);border:1px solid var(--line);background:var(--bg);color:var(--tx);font:inherit;font-size:15px}

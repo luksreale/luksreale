@@ -9,6 +9,7 @@ import { createTablero } from './tablero.js';
 import { crearTelemetria } from './telemetria.js';
 import { App as CapApp } from '@capacitor/app';
 import { crearMapa } from './mapa.js';
+import { iniciarTema, elegirTema, modoTema } from './tema.js';
 import fotoS10 from './assets/s10.png';
 import fotoS10Atras from './assets/s10-atras.png';
 import './tablero.css';
@@ -378,6 +379,9 @@ CapApp.getLaunchUrl().then((r) => vincular(r?.url)).catch(() => {});
 // La app abre directo en el tablero (en cero hasta conectar). El engranaje abre la conexion y los ajustes.
 let tb = null;
 const abrirAjustes = (on) => { $('cfg').hidden = !on; };
+iniciarTema();
+$('tema').value = modoTema();
+$('tema').onchange = () => elegirTema($('tema').value);
 function nuevoTablero() {
   tb = createTablero($('dash'), { tankL, fuel: fuelNow, mapa: true, foto: fotoS10, fotoAtras: fotoS10Atras, onAjustes: () => abrirAjustes(true),
     onStop: () => { stopLive = true; if (trip) trip.stop = true; } });

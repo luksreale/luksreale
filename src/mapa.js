@@ -2,6 +2,7 @@
 // El mapa sale de OpenStreetMap (archivo PMTiles armado al compilar) y se dibuja con MapLibre.
 // Muestra la posicion, el rumbo, la calle por la que vas y la velocidad del GPS.
 // Navegacion: buscar un destino (o mantener apretado el mapa), calcular el camino sin internet y guiar giro a giro con voz.
+import { temaClaro, alCambiarTema, ubicacionTema } from './tema.js';
 import maplibregl from 'maplibre-gl';
 import { leerRutas, calcularRuta, progreso, restante, buscar } from './ruteo.js';
 import { decir, callar, vozActiva, setVoz } from './voz.js';
@@ -23,7 +24,6 @@ const DIA = { background: '#eef0f2', earth: '#f2f3f4', water: '#9ccaf0', park_a:
   minor_casing: '#d3d7dc', minor_service_casing: '#d3d7dc', link_casing: '#d3d7dc', major_casing_early: '#cfd3d8', major_casing_late: '#cfd3d8', highway_casing_early: '#efc25a', highway_casing_late: '#efc25a',
   bridges_minor: '#ffffff', bridges_link: '#ffffff', bridges_major: '#ffffff', bridges_highway: '#fde39a',
   roads_label_minor: '#5f6368', roads_label_major: '#4a4e52', city_label: '#202124', city_label_halo: '#ffffff', subplace_label: '#5f6368', subplace_label_halo: '#ffffff' };
-const esDeDia = () => { const h = new Date().getHours(); return h >= 7 && h < 19; };
 const FPS_MS = 50; // ~20 cuadros por segundo: fluido sin quitarle tiempo a la lectura del motor
 const ROADS = ['roads_highway', 'roads_major', 'roads_minor', 'roads_link', 'roads_bridges_major', 'roads_bridges_minor', 'roads_bridges_highway'];
 const IC = {
@@ -52,7 +52,7 @@ const dicho = (m, falta) => (m.tipo === 'fin' ? 'Llegaste a destino' : (falta ? 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
-  const dia = esDeDia();
+  let dia = temaClaro(), sinTema = null, trazado = [];
   el.classList.toggle('mp-dia', dia);
   el.innerHTML = `<div class="mp-map"></div>
   <div class="mp-vel" id="mp_vel" hidden><b id="mp_v">0</b><span>km/h</span></div>
@@ -93,21 +93,29 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
     maplibregl.addProtocol('pmtiles', proto.tile);
     proto.add(new PMTiles(new BufSource(buf)));
     const base = location.href.replace(/[^/]*([?#].*)?$/, '');
-    const tema = dia ? 'light' : 'dark';
-    const flavor = dia ? { ...namedFlavor('light'), ...DIA } : { ...namedFlavor('dark'), background: '#1d2024', earth: '#1d2024' };
+    const estilo = () => ({ version: 8, glyphs: base + 'mapa/fonts/{fontstack}/{range}.pbf', sprite: base + 'mapa/sprites/' + (dia ? 'light' : 'dark'),
+      sources: { protomaps: { type: 'vector', url: 'pmtiles://misiones' } },
+      layers: layers('protomaps', dia ? { ...namedFlavor('light'), ...DIA } : { ...namedFlavor('dark'), background: '#1d2024', earth: '#1d2024' }, { lang: 'es' }) });
     map = new maplibregl.Map({
       container: el.querySelector('.mp-map'), center: POSADAS, zoom: 14, attributionControl: false, pitchWithRotate: false, dragRotate: false, maxPitch: 55,
-      style: { version: 8, glyphs: base + 'mapa/fonts/{fontstack}/{range}.pbf', sprite: base + 'mapa/sprites/' + tema,
-        sources: { protomaps: { type: 'vector', url: 'pmtiles://misiones' } }, layers: layers('protomaps', flavor, { lang: 'es' }) },
+      style: estilo(),
     });
     const flecha = document.createElement('div'); flecha.className = 'mp-me';
     flecha.innerHTML = '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21"/><path d="M24 9l11 27-11-7-11 7z"/></svg>';
     marker = new maplibregl.Marker({ element: flecha, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat(POSADAS);
-    map.on('load', () => {
+    const capasRuta = () => {
+      if (map.getSource('ruta')) return;
       const antes = (map.getStyle().layers.find((l) => l.type === 'symbol') || {}).id;
       map.addSource('ruta', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'ruta-borde', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1a4fa3', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 5, 17, 14] } }, antes);
       map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#3e8bff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 17, 9] } }, antes);
+      pintarTrazado();
+    };
+    map.on('load', capasRuta);
+    // de dia a noche (o a mano) se cambia el estilo del mapa sin perder la ruta
+    sinTema = alCambiarTema((claro) => {
+      dia = claro; el.classList.toggle('mp-dia', dia);
+      map.setStyle(estilo(), { diff: false }); map.once('idle', capasRuta);
     });
     // si cambia el tamano del mapa (rotar, barras de Android, cambiar de vista) se reajusta y se vuelve a centrar
     ro = new ResizeObserver(() => { if (!map || !el.querySelector('.mp-map').clientHeight) return; map.resize(); animar(); });
@@ -165,6 +173,7 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
       if (Math.hypot(dx, dy) > 0.00003) rumbo = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
     }
     last = ll; vel = v ?? 0; prec = c.accuracy ?? 99;
+    ubicacionTema(c.latitude, c.longitude);
     const ver = onVelocidad ? onVelocidad(v, c.accuracy) : v;
     q('mp_vel').hidden = ver == null; q('mp_v').textContent = Math.round(ver ?? 0);
     if (onPosicion) onPosicion(c, p.timestamp || Date.now());
@@ -252,7 +261,10 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
     b.style.left = pt.x + 'px'; b.style.top = pt.y + 'px'; b.hidden = false;
     b.onclick = () => { b.hidden = true; irA([lngLat.lat, lngLat.lng], 'Punto elegido en el mapa'); };
   }
+  // la ruta se recuerda para volver a dibujarla si cambia el tema
+  function pintarTrazado() { dibujar(trazado); }
   function dibujar(coords) {
+    trazado = coords || [];
     const src = map && map.getSource('ruta'); if (!src) return;
     src.setData({ type: 'FeatureCollection', features: coords && coords.length > 1 ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords.map((p) => [p[1], p[0]]) } }] : [] });
   }

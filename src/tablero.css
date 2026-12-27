@@ -274,3 +274,16 @@
 @media (max-height:520px){
   .mp-vel{left:8px;bottom:calc(20px + 52px);width:48px;height:48px}.mp-vel b{font-size:17px}.mp-vel span{font-size:8px}
 }
+
+/* modo claro (tema.js) */
+:root.claro .tb{--k-bg:#dfe2e6;--k-l:#fff;--k-m:#eef0f2;--k-c:#fff;--k-line:rgba(0,0,0,.1);--k-ink:#171a1e;--k-mut:#59636d;--k-dim:#a9b0b8;
+  --k-ac:#1a73e8;--k-warn:#a86b00;--k-bad:#c62828;--k-ok:#1d8a5c}
+:root.claro .tb-load,:root.claro .tb-bar{background:#dde1e6}
+:root.claro .tb-rear .ln{stroke:#c3c8ce}
+:root.claro .tb-dock>.tb-stop{background:#fff}
+:root.claro .tb-cell,:root.claro .tb-main:has(.mp-dia) .tb-cell{background:rgba(255,255,255,.93);border-color:rgba(0,0,0,.08);box-shadow:0 2px 8px rgba(60,64,67,.28)}
+:root.claro .mp-bus{background:rgba(242,243,245,.98)}
+:root.claro .mp-bus input,:root.claro .mp-bus-h button{background:#fff;color:#171a1e;border-color:rgba(0,0,0,.14)}
+:root.claro .mp-bus li{border-color:rgba(0,0,0,.08)}
+:root.claro .mp-bus li b{color:#171a1e}
+:root.claro .mp-bus li span,:root.claro .mp-bus li.mp-msg{color:#59636d}
