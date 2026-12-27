@@ -171,8 +171,16 @@
 .tb .mp-ctl svg{width:20px;height:20px;fill:#c9ccd1;stroke:#c9ccd1;stroke-width:1.5}
 .tb .mp-ctl button.on svg{fill:#3e8bff;stroke:#3e8bff}
 .mp-attr{position:absolute;z-index:3;left:14px;bottom:6px;font-size:11px;color:#6c7178}
-.mp-me{width:40px;height:40px}
-.tb .mp-me svg{width:40px;height:40px;fill:#e5484d;stroke:#fff;stroke-width:2.5;stroke-linejoin:round;filter:drop-shadow(0 2px 6px rgba(0,0,0,.6))}
+.mp-me{width:48px;height:48px}
+.tb .mp-me svg{width:48px;height:48px;filter:drop-shadow(0 2px 5px rgba(0,0,0,.45))}
+.tb .mp-me circle{fill:#fff}
+.tb .mp-me path{fill:#1a73e8;stroke:#1a73e8;stroke-width:2;stroke-linejoin:round}
+.tb .mp-brujula svg{fill:none;stroke:none}
+.tb .mp-brujula .n{fill:#e5484d;stroke:none}.tb .mp-brujula .s{fill:#9aa0a6;stroke:none}
+.mp-ctl .mp-brujula.on{box-shadow:0 0 0 2px #3e8bff,0 4px 14px rgba(0,0,0,.4)}
+.mp-vel{position:absolute;z-index:4;left:14px;bottom:calc(20px + 86px);width:62px;height:62px;border-radius:50%;background:#17191c;color:#f4f5f6;display:grid;place-content:center;text-align:center;line-height:1;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.mp-vel[hidden]{display:none}
+.mp-vel b{font-size:22px}.mp-vel span{font-size:10px;color:#8c9198}
 
 /* foto de la camioneta en la ficha, con las zonas de alerta encima */
 .tb-photo{position:relative;width:86%;margin:clamp(6px,1.6vh,14px) auto}
@@ -245,4 +253,24 @@
 }
 @media (max-width:760px) and (orientation:landscape){
   .tb-cell small{font-size:9.5px}.tb-cell b{font-size:14px}
+}
+
+/* navegador de dia: tarjetas y botones blancos sobre el mapa claro */
+.mp-dia .mp-card,.mp-dia .mp-pre,.mp-dia .mp-ctl button,.mp-dia .mp-vel{background:#fff;border-color:transparent;color:#3c4043;box-shadow:0 2px 8px rgba(60,64,67,.35)}
+.mp-dia .mp-card b,.mp-dia .mp-pre b{color:#202124}
+.mp-dia .mp-card span,.mp-dia .mp-pre span,.mp-dia .mp-vel span{color:#5f6368}
+.tb .mp-dia .mp-ctl svg{fill:#5f6368;stroke:#5f6368}
+.tb .mp-dia .mp-ctl button.on svg{fill:#1a73e8;stroke:#1a73e8}
+.tb .mp-dia .mp-ctl .mp-brujula svg{fill:none;stroke:none}
+.mp-dia .mp-pre button{background:#e8eaed;color:#202124}
+.mp-dia .mp-pre button.pri{background:#1a73e8;color:#fff}
+.mp-dia .mp-nav{background:#0d652d}
+.mp-dia .mp-nav-i{background:transparent}
+.mp-dia .mp-nav-s{color:#cfe8d6}
+.mp-dia .mp-attr{color:#5f6368}
+.tb-main:has(.mp-dia) .tb-top{background:rgba(255,255,255,.92);border-radius:16px;padding:4px 12px;color:#5f6368;box-shadow:0 2px 8px rgba(60,64,67,.3)}
+.tb-main:has(.mp-dia) .tb-clock{color:#202124}
+.tb-main:has(.mp-dia) .tb-cell{background:rgba(23,25,28,.94)}
+@media (max-height:520px){
+  .mp-vel{left:8px;bottom:calc(20px + 52px);width:48px;height:48px}.mp-vel b{font-size:17px}.mp-vel span{font-size:8px}
 }

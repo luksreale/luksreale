@@ -17,6 +17,14 @@ class BufSource {
 }
 
 const POSADAS = [-55.8961, -27.3671];
+// Colores de dia: fondo claro, calles blancas, rutas amarillas, agua celeste (propios, sobre datos de OpenStreetMap)
+const DIA = { background: '#eef0f2', earth: '#f2f3f4', water: '#9ccaf0', park_a: '#cdecc4', park_b: '#bfe6b4', wood_a: '#cdecc4', wood_b: '#b9e2ae', scrub_a: '#d9eed0', scrub_b: '#cdeac2',
+  buildings: '#e3e5e8', pedestrian: '#ececec', minor_a: '#ffffff', minor_b: '#ffffff', minor_service: '#ffffff', link: '#ffffff', major: '#ffffff', highway: '#fde39a',
+  minor_casing: '#d3d7dc', minor_service_casing: '#d3d7dc', link_casing: '#d3d7dc', major_casing_early: '#cfd3d8', major_casing_late: '#cfd3d8', highway_casing_early: '#efc25a', highway_casing_late: '#efc25a',
+  bridges_minor: '#ffffff', bridges_link: '#ffffff', bridges_major: '#ffffff', bridges_highway: '#fde39a',
+  roads_label_minor: '#5f6368', roads_label_major: '#4a4e52', city_label: '#202124', city_label_halo: '#ffffff', subplace_label: '#5f6368', subplace_label_halo: '#ffffff' };
+const esDeDia = () => { const h = new Date().getHours(); return h >= 7 && h < 19; };
+const FPS_MS = 50; // ~20 cuadros por segundo: fluido sin quitarle tiempo a la lectura del motor
 const ROADS = ['roads_highway', 'roads_major', 'roads_minor', 'roads_link', 'roads_bridges_major', 'roads_bridges_minor', 'roads_bridges_highway'];
 const IC = {
   recto: '<path d="M12 21V5M6 11l6-6 6 6"/>',
@@ -44,7 +52,10 @@ const dicho = (m, falta) => (m.tipo === 'fin' ? 'Llegaste a destino' : (falta ? 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
+  const dia = esDeDia();
+  el.classList.toggle('mp-dia', dia);
   el.innerHTML = `<div class="mp-map"></div>
+  <div class="mp-vel" id="mp_vel" hidden><b id="mp_v">0</b><span>km/h</span></div>
   <div class="mp-card" id="mp_card"><b id="mp_calle">Buscando GPS…</b><span id="mp_sub">Activá la ubicación de la tablet</span></div>
   <div class="mp-nav" id="mp_nav" hidden>
     <div class="mp-nav-i" id="mp_ni"></div>
@@ -62,13 +73,15 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
   <button type="button" class="mp-aqui" id="mp_aqui" hidden>Ir acá</button>
   <div class="mp-ctl">
     <button type="button" id="mp_b" aria-label="Buscar destino"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none"/><path d="M15.5 15.5L21 21"/></svg></button>
-    <button type="button" id="mp_n" aria-label="Norte arriba o rumbo arriba"><svg viewBox="0 0 24 24"><path d="M12 3l5 15-5-3.5L7 18z"/></svg></button>
+    <button type="button" id="mp_n" class="mp-brujula" aria-label="Norte arriba o rumbo arriba"><svg viewBox="0 0 24 24"><path class="n" d="M12 2l4 10H8z"/><path class="s" d="M12 22l-4-10h8z"/></svg></button>
     <button type="button" id="mp_zi" aria-label="Acercar">+</button><button type="button" id="mp_zo" aria-label="Alejar">−</button>
-    <button type="button" id="mp_c" aria-label="Centrar en la camioneta" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    <button type="button" id="mp_c" class="on" aria-label="Centrar en la camioneta"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
   </div>
   <div class="mp-attr">© OpenStreetMap</div>`;
   const q = (id) => el.querySelector('#' + id);
   let map = null, marker = null, enMapa = false, watch = null, seguir = true, norte = false, last = null, rumbo = 0, alive = true, vel = 0, prec = 99;
+  // seguimiento: la camara y la flecha avanzan juntas, asi la flecha queda quieta y se mueve el mapa
+  let ro = null, desde = null, hasta = null, ahora = null, t0 = 0, dur = 1000, raf = 0, tCuadro = 0, tFix = 0, zObj = null, zManual = false, tocando = false, tCalle = 0;
   let grafo = null, lugares = null, destino = null, ruta = null, navegando = false, pIdx = 0, fueraN = 0, tRuta = 0, avisos = {}, ultimaMan = null;
 
   async function iniciar() {
@@ -80,27 +93,38 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
     maplibregl.addProtocol('pmtiles', proto.tile);
     proto.add(new PMTiles(new BufSource(buf)));
     const base = location.href.replace(/[^/]*([?#].*)?$/, '');
-    const flavor = { ...namedFlavor('dark'), background: '#1d2024', earth: '#1d2024' };
+    const tema = dia ? 'light' : 'dark';
+    const flavor = dia ? { ...namedFlavor('light'), ...DIA } : { ...namedFlavor('dark'), background: '#1d2024', earth: '#1d2024' };
     map = new maplibregl.Map({
-      container: el.querySelector('.mp-map'), center: POSADAS, zoom: 14, attributionControl: false, pitchWithRotate: false,
-      style: { version: 8, glyphs: base + 'mapa/fonts/{fontstack}/{range}.pbf', sprite: base + 'mapa/sprites/dark',
+      container: el.querySelector('.mp-map'), center: POSADAS, zoom: 14, attributionControl: false, pitchWithRotate: false, dragRotate: false, maxPitch: 55,
+      style: { version: 8, glyphs: base + 'mapa/fonts/{fontstack}/{range}.pbf', sprite: base + 'mapa/sprites/' + tema,
         sources: { protomaps: { type: 'vector', url: 'pmtiles://misiones' } }, layers: layers('protomaps', flavor, { lang: 'es' }) },
     });
     const flecha = document.createElement('div'); flecha.className = 'mp-me';
-    flecha.innerHTML = '<svg viewBox="0 0 40 40"><path d="M20 5l11 28-11-7-11 7z"/></svg>';
-    marker = new maplibregl.Marker({ element: flecha, rotationAlignment: 'map' }).setLngLat(POSADAS);
+    flecha.innerHTML = '<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21"/><path d="M24 9l11 27-11-7-11 7z"/></svg>';
+    marker = new maplibregl.Marker({ element: flecha, rotationAlignment: 'map', pitchAlignment: 'map' }).setLngLat(POSADAS);
     map.on('load', () => {
       const antes = (map.getStyle().layers.find((l) => l.type === 'symbol') || {}).id;
       map.addSource('ruta', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({ id: 'ruta-borde', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1a4fa3', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 5, 17, 14] } }, antes);
       map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#3e8bff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 17, 9] } }, antes);
     });
-    map.on('dragstart', () => { seguir = false; q('mp_c').hidden = false; q('mp_aqui').hidden = true; });
+    // si cambia el tamano del mapa (rotar, barras de Android, cambiar de vista) se reajusta y se vuelve a centrar
+    ro = new ResizeObserver(() => { if (!map || !el.querySelector('.mp-map').clientHeight) return; map.resize(); animar(); });
+    ro.observe(el.querySelector('.mp-map'));
+    map.touchZoomRotate.enable({ around: 'center' }); map.touchZoomRotate.disableRotation(); map.touchPitch.disable();
+    // arrastrar el mapa con un dedo suelta el seguimiento; hacer zoom con dos, no
+    map.on('dragstart', (e) => { if ((e.originalEvent?.touches?.length ?? 1) > 1) return; fijar(false); q('mp_aqui').hidden = true; });
+    map.on('zoomstart', (e) => { if (e.originalEvent) { zManual = true; zObj = null; } });
+    map.on('rotate', () => { q('mp_n').firstElementChild.style.transform = `rotate(${-map.getBearing()}deg)`; });
     map.on('contextmenu', (e) => ofrecer(e.point, e.lngLat));
     // mantener apretado el mapa: "Ir aca"
     let lp = null, p0 = null;
     const cont = map.getCanvasContainer();
+    const soltar = (ev) => { tocando = ev.touches.length > 0; };
+    cont.addEventListener('touchend', soltar, { passive: true }); cont.addEventListener('touchcancel', soltar, { passive: true });
     cont.addEventListener('touchstart', (ev) => {
+      tocando = true; // mientras hay un dedo apoyado no se mueve la camara (cortaria el gesto)
       if (ev.touches.length !== 1) { clearTimeout(lp); return; }
       const r = cont.getBoundingClientRect(), t = ev.touches[0]; p0 = [t.clientX - r.left, t.clientY - r.top];
       clearTimeout(lp); lp = setTimeout(() => ofrecer({ x: p0[0], y: p0[1] }, map.unproject(p0)), 650);
@@ -108,10 +132,11 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
     cont.addEventListener('touchmove', (ev) => { const r = cont.getBoundingClientRect(), t = ev.touches[0]; if (!p0 || Math.hypot(t.clientX - r.left - p0[0], t.clientY - r.top - p0[1]) > 12) clearTimeout(lp); }, { passive: true });
     cont.addEventListener('touchend', () => clearTimeout(lp));
     map.on('click', () => { q('mp_aqui').hidden = true; });
-    map.on('moveend', calle);
-    q('mp_zi').onclick = () => map.zoomIn();
-    q('mp_zo').onclick = () => map.zoomOut();
-    q('mp_c').onclick = () => { seguir = true; q('mp_c').hidden = true; if (last) mover(last, true); };
+    map.on('moveend', (e) => { if (!e.seguimiento) calle(); });
+    const zoom = (d) => { zManual = true; if (seguir && last) { zObj = Math.max(8, Math.min(19, (zObj ?? map.getZoom()) + d)); animar(); } else map.zoomTo(map.getZoom() + d); };
+    q('mp_zi').onclick = () => zoom(1);
+    q('mp_zo').onclick = () => zoom(-1);
+    q('mp_c').onclick = () => { if (!last) return; tocando = false; zManual = false; fijar(true); mover(last, true); };
     q('mp_n').onclick = () => { norte = !norte; q('mp_n').classList.toggle('on', norte); if (last) mover(last, true); };
     q('mp_b').onclick = abrirBuscador;
     q('mp_bx').onclick = () => { q('mp_bus').hidden = true; q('mp_q').blur(); };
@@ -140,18 +165,49 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
       if (Math.hypot(dx, dy) > 0.00003) rumbo = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
     }
     last = ll; vel = v ?? 0; prec = c.accuracy ?? 99;
+    q('mp_vel').hidden = v == null; q('mp_v').textContent = Math.round(vel);
     if (onVelocidad && v != null) onVelocidad(v);
     if (onPosicion) onPosicion(c, p.timestamp || Date.now());
     mover(ll, false);
     if (navegando) guiar(ll);
   }
+  const fijar = (v) => { seguir = v; q('mp_c').classList.toggle('on', v); };
+  const zoomNav = () => (vel > 70 ? 15.5 : vel > 35 ? 16.3 : 17);
+  // ancla de la flecha: centrada a lo ancho, en la parte baja del mapa y por encima de los indicadores
+  function margen() {
+    const h = map.getContainer().clientHeight;
+    const tapado = (el.closest('.tb-main')?.querySelector('.tb-gauges')?.offsetHeight || 0) + 20;
+    const y = Math.max(h / 2, h - tapado - 48);
+    return { top: Math.round(2 * y - h), bottom: 0, left: 0, right: 0 };
+  }
   function mover(ll, ya) {
     if (!map) return;
-    if (!enMapa) { marker.addTo(map); enMapa = true; }
-    marker.setLngLat(ll).setRotation(rumbo);
-    const zNav = vel > 70 ? 15 : vel > 35 ? 16 : 17;
-    if (seguir) map.easeTo({ center: ll, bearing: norte ? 0 : rumbo, zoom: navegando ? zNav : ya ? 16 : Math.max(map.getZoom(), 15), duration: ya ? 600 : 900, offset: [0, map.getContainer().clientHeight * 0.18] });
-    else calle();
+    const t = performance.now();
+    hasta = { lng: ll[0], lat: ll[1], rumbo };
+    if (!enMapa) { marker.setLngLat(ll).addTo(map); enMapa = true; ya = true; zObj = 16.5; }
+    if (ya && zObj == null && !zManual) zObj = navegando ? zoomNav() : 16.5;
+    else if (navegando && !zManual) zObj = zoomNav();
+    desde = ya || !ahora ? hasta : ahora;
+    dur = Math.max(300, Math.min(1500, t - tFix)); tFix = t; t0 = t;
+    animar();
+    if (t - tCalle > 2000) { tCalle = t; calle(); }
+  }
+  function animar() { if (!raf) raf = requestAnimationFrame(cuadro); }
+  function cuadro(t) {
+    raf = 0;
+    if (!alive || !map || !hasta) return;
+    if (t - tCuadro < FPS_MS) return animar();
+    tCuadro = t;
+    const k = Math.max(0, Math.min(1, (performance.now() - t0) / dur));
+    const giro = ((hasta.rumbo - desde.rumbo + 540) % 360) - 180; // por el lado corto
+    ahora = { lng: desde.lng + (hasta.lng - desde.lng) * k, lat: desde.lat + (hasta.lat - desde.lat) * k, rumbo: (desde.rumbo + giro * k + 360) % 360 };
+    marker.setLngLat([ahora.lng, ahora.lat]).setRotation(ahora.rumbo);
+    if (seguir && !tocando) {
+      let z = map.getZoom();
+      if (zObj != null) { z += (zObj - z) * 0.3; if (Math.abs(zObj - z) < 0.03) { z = zObj; zObj = null; } }
+      map.jumpTo({ center: [ahora.lng, ahora.lat], zoom: z, bearing: norte ? 0 : ahora.rumbo, pitch: norte ? 0 : 45, padding: margen() }, { seguimiento: true });
+    }
+    if (k < 1 || (seguir && !tocando && zObj != null)) animar();
   }
   // la calle por la que vas: el nombre de la calle que pasa bajo la flecha
   function calle() {
@@ -215,7 +271,7 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
     dibujar(ruta.coords);
     q('mp_pd').textContent = `${fmtD(ruta.dist)} · ${fmtT(ruta.tiempo)} · llegada ${hora(ruta.tiempo)}${last ? '' : ' · sin GPS, desde Posadas'}`;
     q('mp_go').hidden = false;
-    seguir = false; q('mp_c').hidden = false;
+    fijar(false); map.jumpTo({ pitch: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } });
     const b = new maplibregl.LngLatBounds();
     for (const p of ruta.coords) b.extend([p[1], p[0]]);
     map.fitBounds(b, { padding: { top: 90, bottom: 120, left: 40, right: 80 }, maxZoom: 16, duration: 700, bearing: 0 });
@@ -224,7 +280,7 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
     if (!ruta) return;
     navegando = true; pIdx = 0; fueraN = 0; avisos = {}; ultimaMan = null;
     q('mp_pre').hidden = true; q('mp_card').hidden = true; q('mp_nav').hidden = false;
-    seguir = true; q('mp_c').hidden = true;
+    zManual = false; fijar(true);
     decir(`${fmtD(ruta.dist).replace(' km', ' kilómetros').replace(' m', ' metros')} hasta ${destino.nombre}. ${ruta.man[0].texto}.`);
     pintarNav(restante(ruta, { i: 0, along: 0, t: 0 }));
     if (last) mover(last, true);
@@ -232,7 +288,7 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
   function cancelar() {
     navegando = false; ruta = null; destino = null; dibujar(null); callar();
     q('mp_pre').hidden = true; q('mp_nav').hidden = true; q('mp_card').hidden = false;
-    if (last) { seguir = true; q('mp_c').hidden = true; mover(last, true); }
+    if (last) { zManual = false; fijar(true); mover(last, true); }
   }
   function pintarVoz() {
     q('mp_voz').innerHTML = vozActiva()
@@ -278,7 +334,7 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
 
   iniciar();
   return {
-    destroy() { alive = false; callar(); if (watch != null) navigator.geolocation.clearWatch(watch); if (map) map.remove(); el.innerHTML = ''; },
+    destroy() { alive = false; cancelAnimationFrame(raf); ro?.disconnect(); callar(); if (watch != null) navigator.geolocation.clearWatch(watch); if (map) map.remove(); el.innerHTML = ''; },
     resize() { if (map) map.resize(); },
   };
 }

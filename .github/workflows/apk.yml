@@ -39,7 +39,7 @@ jobs:
           cd /tmp/ba && git sparse-checkout set "fonts/Noto Sans Regular" "fonts/Noto Sans Medium" "fonts/Noto Sans Italic" sprites/v4 && cd -
           mkdir -p public/mapa/fonts public/mapa/sprites
           for f in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do mkdir -p "public/mapa/fonts/$f"; cp "/tmp/ba/fonts/$f/0-255.pbf" "/tmp/ba/fonts/$f/256-511.pbf" "/tmp/ba/fonts/$f/8192-8447.pbf" "public/mapa/fonts/$f/"; done
-          cp /tmp/ba/sprites/v4/dark* public/mapa/sprites/
+          cp /tmp/ba/sprites/v4/dark* /tmp/ba/sprites/v4/light* public/mapa/sprites/
           du -sh public/mapa
       # Rutas de Misiones para navegar sin internet: calles de OpenStreetMap (Geofabrik) pasadas a un grafo,
       # mas el buscador de calles y lugares. Si falla, la app se compila igual y el navegador avisa que no tiene rutas.
