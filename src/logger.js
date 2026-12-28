@@ -1,6 +1,7 @@
 // Registro de viaje: lee en loop los sensores de 5 V + contexto, detecta anomalias,
 // guarda en el telefono (IndexedDB, solo local) un resumen por viaje y el detalle
 // alrededor de cada evento. Solo lectura: todo pasa por Diag.q -> assertSafe.
+import { probarOdometro, ODO_KEY } from './odometro.js';
 import { crearNivel, litrosHora, consumoReciente } from './combustible.js';
 import { ALL, readAny, readVelRpm, supportedSet, extraPids, pidName, readPidAny, readDid, didName, didHint } from './extra.js';
 import { parseFrames, dtcStr } from './elm.js';
@@ -116,7 +117,7 @@ export const VIGENCIA = { rapido: 8000, lento: 45000 };
 const median = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
 
 export class TripLogger {
-  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.onRapido = opts.onRapido || (() => {}); this.cadaMs = opts.cadaMs ?? CADA_MS; this.nivel = opts.nivel || crearNivel(); this.onNivel = opts.onNivel || (() => {}); this.onKm = opts.onKm || (() => {}); this.onBitacora = opts.onBitacora || (() => {}); this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; }
+  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.onRapido = opts.onRapido || (() => {}); this.cadaMs = opts.cadaMs ?? CADA_MS; this.nivel = opts.nivel || crearNivel(); this.onNivel = opts.onNivel || (() => {}); this.onKm = opts.onKm || (() => {}); this.onBitacora = opts.onBitacora || (() => {}); this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; this.kmWeb = opts.kmWeb ?? null; this.probarOdo = opts.odometro !== false; }
   async run() {
     const sup = supportedSet(this.diag);
     const turnos = TURNOS.map((g) => g.filter((p) => sup.has(p))).filter((g) => g.length);
@@ -182,6 +183,9 @@ export class TripLogger {
       await this.diag.probarRapido?.();
       for (const p of slow) anotar({ [p]: await readAny(this.diag, p) });
     } catch {} // si fallo, el bucle reconecta
+    // una sola vez por conexion: que contesta la camioneta si se le pide el odometro
+    const odo = this.probarOdo ? await probarOdometro(this.diag, { kmWeb: this.kmWeb, sup, anotar: (d) => this.onBitacora('ODOMETRO', d) }) : null;
+    if (odo) trip.odometro = odo;
     this.onBitacora('LECTURA', `respuesta unica: ${this.diag.rapido ? 'si' : 'no'}, velocidad y RPM juntas: ${this.diag.doble ? 'si' : 'no'}`);
     const baro = cur[0x33] ?? null;
     // el mismo motivo (sin contar los numeros) dentro de 30 s no se repite
@@ -207,7 +211,7 @@ export class TripLogger {
     // lo que ve el tablero y la telemetria: el nivel de gasoil filtrado, no el que salta
     // 0xC02F: nivel sin filtrar; REF5V_DID: valor crudo de la referencia. Los dos viajan al servidor.
     const publicar = () => { const hay = Object.values(cur).some((v) => v != null);
-      trip.ultimo = { ...cur, baro, 0x2F: hay ? this.nivel.valor() : null, 0xC02F: cur[0x2F] ?? null, [REF5V_DID]: hay ? ref.v : null }; trip.velT = visto[0x0D]; this.ui(trip); };
+      trip.ultimo = { ...cur, baro, 0x2F: hay ? this.nivel.valor() : null, 0xC02F: cur[0x2F] ?? null, [REF5V_DID]: hay ? ref.v : null, [ODO_KEY]: hay ? odo?.km ?? null : null }; trip.velT = visto[0x0D]; this.ui(trip); };
     let fallos = 0, lowV = false, keyOff = false, paso = 0, ti = 0, si = 0, xi = 0, nextRv = 0, ultFila = 0, ultComb = Date.now();
     while (!this.stop) {
       // En segundo plano (p.ej. WhatsApp) se pausa la lectura; al volver se sigue.

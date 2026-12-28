@@ -139,6 +139,8 @@ export class Diag {
   // Configuracion del adaptador. Se repite si deja de entenderse: un ELM que se reinicio solo
   // (caida de tension al arrancar el motor) vuelve con eco y sin cabeceras, y nada se puede leer.
   async setup() {
+    // si quedo apuntando a un modulo (corte en medio de un pedido), volver al pedido general
+    if (this.dirigido) await this.resetTarget();
     for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATD0', 'ATSP' + (this.proto || '6'), 'ATAT1', this.st || 'ATST96']) await this.e.cmd(c);
   }
 
@@ -167,9 +169,10 @@ export class Diag {
   }
 
   async target(req, resp) {
+    this.dirigido = true;
     for (const c of ['ATSH' + hx(req), 'ATCRA' + hx(resp), 'ATFCSH' + hx(req), 'ATFCSD300000', 'ATFCSM1']) await this.e.cmd(c);
   }
-  async resetTarget() { for (const c of ['ATCRA', 'ATFCSM0', 'ATSH7DF']) await this.e.cmd(c); }
+  async resetTarget() { for (const c of ['ATCRA', 'ATFCSM0', 'ATSH7DF']) await this.e.cmd(c); this.dirigido = false; }
 
   async adapterTest() {
     this.p('Probando adaptador...');

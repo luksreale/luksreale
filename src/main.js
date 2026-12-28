@@ -18,7 +18,7 @@ import fotoS10Atras from './assets/s10-atras.png';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.16';
+const VERSION = '0.9.17';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -419,6 +419,7 @@ async function startTrip() {
   await refreshTrips();
   tb.setGrabando(true);
   trip = new TripLogger(diag, (t, ev) => { tb.update(t, ev); tlm.obd(t, ev); }, { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
+    kmWeb: tlm.vehiculo()?.km ?? null,
     nivel, onNivel: (v) => store.set('nivel', String(v)), onBitacora: (q, d) => bitacora.anotar(q, d),
     reconnect: () => link?.reconnect(),
     onRapido: (p, v, t) => { tb.rapido(p, v, t); if (p === 0x0D) tlm.velocidad(v, t); },
