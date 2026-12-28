@@ -20,7 +20,7 @@ export function assertSafe(cmd) {
 
 export class ELM {
   // transport: { write(str): Promise, read(): Promise<string> }
-  constructor(transport, onLog) { this.t = transport; this.log = []; this.onLog = onLog; this.sucio = false; this.cola = Promise.resolve(); }
+  constructor(transport, onLog) { this.t = transport; this.log = []; this.onLog = onLog; this.sucio = false; this.cola = Promise.resolve(); this.onFalla = () => {}; this.ultMs = 0; }
 
   // Un solo comando en el aire: dos a la vez se pisan las respuestas.
   cmd(c, timeout = 4000) {
@@ -56,14 +56,21 @@ export class ELM {
   }
 
   async enviar(safe, timeout) {
-    if (this.sucio) await this.sincronizar();
-    await this.t.read(); // descartar basura previa
-    await this.t.write(safe + '\r');
-    const { buf, ok } = await this.esperar((b) => b.includes('>'), timeout);
+    const t0 = Date.now();
+    let buf, ok;
+    try {
+      if (this.sucio) await this.sincronizar();
+      await this.t.read(); // descartar basura previa
+      await this.t.write(safe + '\r');
+      ({ buf, ok } = await this.esperar((b) => b.includes('>'), timeout));
+    } catch (e) { this.onFalla(safe, 'CORTE: ' + ((e && e.message) || e), Date.now() - t0); throw e; }
+    this.ultMs = Date.now() - t0;
     if (!ok) this.sucio = true;
     const lines = buf.replace(/>/g, '').split(/[\r\n]+/).map((l) => l.trim())
       .filter((l) => l && l.replace(/\s/g, '').toUpperCase() !== safe && !l.startsWith('SEARCHING'));
-    const entry = { t: Date.now(), cmd: safe, resp: lines };
+    if (!ok) this.onFalla(safe, 'SIN RESPUESTA A TIEMPO ' + lines.join(' | '), this.ultMs);
+    else if (lines.some((l) => /NO ?DATA|STOPPED|^\?|ERROR|UNABLE|BUFFER|BUS |RESET|ALERT/i.test(l))) this.onFalla(safe, lines.join(' | '), this.ultMs);
+    const entry = { t: Date.now(), cmd: safe, resp: lines, ms: this.ultMs };
     this.log.push(entry); if (this.log.length > 20000) this.log.shift();
     this.onLog && this.onLog(entry);
     return lines;
@@ -132,7 +139,7 @@ export class Diag {
   // Configuracion del adaptador. Se repite si deja de entenderse: un ELM que se reinicio solo
   // (caida de tension al arrancar el motor) vuelve con eco y sin cabeceras, y nada se puede leer.
   async setup() {
-    for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATD0', 'ATSP' + (this.proto || '6'), 'ATAT1', 'ATST96']) await this.e.cmd(c);
+    for (const c of ['ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATD0', 'ATSP' + (this.proto || '6'), 'ATAT1', this.st || 'ATST96']) await this.e.cmd(c);
   }
 
   // "010C1" = esperar una sola respuesta: el ELM contesta apenas llega, sin agotar la espera.
@@ -140,6 +147,9 @@ export class Diag {
   async probarRapido() {
     this.rapido = false;
     this.rapido = Object.values(await this.q('010C1', 2500)).flat().some((m) => m[0] === 0x41 && m[1] === 0x0C);
+    // velocidad y RPM en un solo pedido (CAN permite varios PIDs juntos)
+    this.doble = Object.values(await this.q('010C0D' + (this.rapido ? '1' : ''), 2500)).flat()
+      .some((m) => m[0] === 0x41 && m[1] === 0x0C && m.length >= 6 && m[4] === 0x0D);
     return this.rapido;
   }
 

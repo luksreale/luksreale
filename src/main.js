@@ -3,6 +3,9 @@ import { BleClient, dataViewToText, numbersToDataView } from '@capacitor-communi
 import { ELM, Diag, reportText, analyzeSnapshot } from './elm.js';
 import { esc, deviceItem, vehicleCard, renderReport, renderSimple } from './ui.js';
 import { TripLogger, listTrips, clearTrips, tripsText, tripsCsv, analyzeGm, fuelSummary } from './logger.js';
+import { crearNivel } from './combustible.js';
+import { crearBitacora } from './bitacora.js';
+import { ITEMS, estado as estadoMant, kmActual } from './mantenimiento.js';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { createTablero } from './tablero.js';
@@ -15,11 +18,12 @@ import fotoS10Atras from './assets/s10-atras.png';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.14';
+const VERSION = '0.9.15';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
+const bitacora = crearBitacora();
 let link = null, elm = null, diag = null, stopLive = false, busy = false, report = '';
 
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -34,7 +38,7 @@ async function keepAwake(on) {
   if (!on && wakeLock) { try { await wakeLock.release(); } catch {} wakeLock = null; }
 }
 // el bloqueo de pantalla se libera solo al salir de la app: se vuelve a pedir al regresar
-document.addEventListener('visibilitychange', () => { if (!document.hidden && wakeWanted) keepAwake(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) bitacora.guardar(); else if (wakeWanted) keepAwake(true); });
 function setStatus(t) { $('st').textContent = t; $('st').classList.toggle('on', t.startsWith('Conectado')); }
 function prog(t) { $('prog').textContent = t; }
 function lock(on) { busy = on; document.body.classList.toggle('busy', on); document.querySelectorAll('#acts button').forEach((b) => (b.disabled = on)); }
@@ -64,7 +68,7 @@ const short = (u) => u.slice(4, 8).toLowerCase();
 async function bleOpen(id) {
   await bleInit();
   await BleClient.getDevices([id]).catch(() => {});
-  const conectar = () => BleClient.connect(id, () => { if (link && link.id === id) { prog('Se cortó la conexión Bluetooth.'); setStatus('Desconectado'); } }, { timeout: 15000 });
+  const conectar = () => BleClient.connect(id, () => { if (link && link.id === id) { bitacora.anotar('BLUETOOTH', 'se corto la conexion BLE'); prog('Se cortó la conexión Bluetooth.'); setStatus('Desconectado'); } }, { timeout: 15000 });
   await conectar();
   const svcs = (await BleClient.getServices(id)).filter((s) => !STD_SVC.test(s.uuid))
     .sort((a, b) => ((PREF_SVC.indexOf(short(a.uuid)) + 1 || 99) - (PREF_SVC.indexOf(short(b.uuid)) + 1 || 99)));
@@ -120,7 +124,7 @@ async function sppOpen(mac) {
   const retry = async (fn) => {
     if (reconnecting) await reconnecting;
     try { const r = await fn(); if (degraded) { degraded = false; prog('Conexión recuperada.'); } return r; } catch (e) {
-      degraded = true;
+      degraded = true; bitacora.anotar('BLUETOOTH', String((e && e.message) || e));
       try { await reconnect(); } catch { throw new Error('Se perdió la conexión con el ELM327. Tocá Desconectar y volvé a conectar.'); }
       const r = await fn(); degraded = false; return r;
     }
@@ -193,17 +197,19 @@ async function hacerConexion(mac, tipo, auto) {
     link = tipo === 'ble' ? await bleOpen(mac) : await sppOpen(mac);
     store.set('mac', mac); store.set('kind', tipo);
     elm = new ELM(link.transport);
+    elm.onFalla = (cmd, resp, ms) => bitacora.anotar('ELM ' + cmd, `${resp} [${ms} ms]`);
     diag = new Diag(elm, prog);
     lock(true);
     await diag.init();
     await diag.supported();
     try { await diag.info(); } catch {}
     $('veh').innerHTML = vehicleCard(diag.r);
-    setStatus('Conectado'); tb.setLink('ELM327', true);
+    setStatus('Conectado'); tb.setLink('ELM327', true); bitacora.anotar('CONEXION', 'ELM327 conectado');
     $('conn').hidden = true; $('acts').hidden = false;
     prog('');
   } catch (e) {
     const m = btError(e, 'No se pudo conectar');
+    bitacora.anotar('CONEXION', m);
     if (link) { try { await link.close(); } catch {} link = null; }
     setStatus('Desconectado'); tb.setLink(auto ? 'Buscando ELM327…' : 'Desconectado', false);
     prog(auto ? `${m}. Reintento solo en unos segundos.`
@@ -321,7 +327,7 @@ async function copy(text) {
   catch { prog('No se pudo copiar automáticamente: mantené apretado el texto para copiarlo.'); }
 }
 $('bCopy').onclick = () => copy(report);
-$('bRaw').onclick = () => copy(JSON.stringify(elm ? elm.log.slice(-3000) : []));
+$('bRaw').onclick = () => copy(`${bitacora.texto()}\n\nULTIMOS COMANDOS\n${JSON.stringify(elm ? elm.log.slice(-600) : [])}`);
 
 // ---- Registro de viaje + tablero
 let trip = null;
@@ -339,10 +345,30 @@ async function refreshTrips() {
 refreshTrips();
 
 const fmt = (v, d = 0) => (v == null || Number.isNaN(v) ? '-' : v.toFixed(d).replace('.', ','));
-// Tablero (tablero.js): consumo promedio con el metodo del nivel del tanque (minimo 50 km medidos)
+// Tablero: consumo de este viaje, y promedio de los ultimos dias para la autonomia
 function fuelNow(t) {
-  const f = fuelSummary([...savedTrips.filter((x) => x.id !== t.id), t], tankL());
-  return { l100: f.km_medidos >= 50 && f.litros > 0 ? f.litros / f.km_medidos * 100 : null };
+  const f = fuelSummary([...savedTrips.filter((x) => x.id !== t.id), t]);
+  return { l100: f.l100, viaje: t.km >= 2 && t.litros > 0 ? t.litros / t.km * 100 : null };
+}
+
+// ---- Gasoil filtrado, limite de velocidad y mantenimientos (todo queda en el telefono)
+const num = (k) => { const v = parseFloat(store.get(k)); return Number.isFinite(v) ? v : null; };
+const nivel = crearNivel(num('nivel'));
+const limite = () => num('limite') || 120;
+const odo = () => num('odoObd') || 0;
+const mant = () => { try { return JSON.parse(store.get('mant')) || {}; } catch { return {}; } };
+function sumarKm(km) { store.set('odoObd', String(odo() + km)); }
+function mantenimiento() { const d = mant(); return { km: kmActual(d, odo()), items: estadoMant(d, odo()) }; }
+{
+  $('limite').value = limite();
+  $('limite').onchange = () => { const v = parseFloat($('limite').value); if (v >= 20 && v <= 250) store.set('limite', String(v)); $('limite').value = limite(); };
+  const d = mant();
+  $('mantKm').value = kmActual(d, odo()) ?? '';
+  $('mantItems').innerHTML = ITEMS.map(([id, n]) => `<div class="mant"><b>${n}</b><label>Vence el<input type="date" id="mf_${id}" value="${esc(d.items?.[id]?.fecha || '')}"></label><label>o a los km<input type="number" inputmode="numeric" id="mk_${id}" value="${esc(d.items?.[id]?.km || '')}"></label></div>`).join('');
+  $('bMant').onclick = () => {
+    store.set('mant', JSON.stringify({ km: $('mantKm').value, kmBase: odo(), items: Object.fromEntries(ITEMS.map(([id]) => [id, { fecha: $('mf_' + id).value, km: $('mk_' + id).value }])) }));
+    tb.pintarMant(); prog('Mantenimientos guardados.');
+  };
 }
 // ---- Telemetria al software de mecanica (opcional, apagada hasta cargar el token)
 const tlm = crearTelemetria({ version: VERSION, onEstado: pintarTlm });
@@ -383,7 +409,7 @@ iniciarTema();
 $('tema').value = modoTema();
 $('tema').onchange = () => elegirTema($('tema').value);
 function nuevoTablero() {
-  tb = createTablero($('dash'), { tankL, fuel: fuelNow, mapa: true, foto: fotoS10, fotoAtras: fotoS10Atras, onAjustes: () => abrirAjustes(true),
+  tb = createTablero($('dash'), { tankL, fuel: fuelNow, limite, mant: mantenimiento, mapa: true, foto: fotoS10, fotoAtras: fotoS10Atras, onAjustes: () => abrirAjustes(true),
     onStop: () => { stopLive = true; if (trip) trip.stop = true; } });
   tb.setLink('Desconectado', false);
   // navegador a la derecha: mapa de Misiones dentro de la app + GPS de la tablet
@@ -400,16 +426,16 @@ async function startTrip() {
   await refreshTrips();
   tb.setGrabando(true);
   trip = new TripLogger(diag, (t, ev) => { tb.update(t, ev); tlm.obd(t, ev); }, { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
-    varPrev: (() => { try { return JSON.parse(store.get('xvar') || '[]'); } catch { return []; } })(),
+    nivel, onNivel: (v) => store.set('nivel', String(v)), onKm: sumarKm, onBitacora: (q, d) => bitacora.anotar(q, d),
     reconnect: () => link?.reconnect(),
     onRapido: (p, v, t) => tb.rapido(p, v, t),
     onLink: (ok) => { if (!link) return; setStatus(ok ? 'Conectado' : 'Reconectando'); tb.setLink(ok ? 'ELM327' : 'Reconectando…', ok); prog(ok ? 'Conexión recuperada.' : 'Se cortó la conexión con el adaptador. Reintentando solo…'); } });
   $('bStop').onclick = () => { stopLive = true; if (trip) trip.stop = true; };
   prog('Grabando viaje: dejá la app abierta, en pantalla y con cargador. Tocá Detener al llegar.');
   try { const t = await trip.run();
-    try { const prev = JSON.parse(store.get('xvar') || '[]'); store.set('xvar', JSON.stringify([...new Set([...prev, ...(t.extra_variables || [])])])); } catch {}
     prog(`Viaje guardado: ${fmt(t.km, 1)} km, ${t.duracion_min} min, ${t.eventos.length} eventos.`); }
   catch (e) { prog('Error en registro (lo grabado hasta ahora quedó guardado): ' + e.message); }
+  bitacora.guardar(); tb.pintarMant();
   await keepAwake(false);
   tb.setGrabando(false);
   trip = null; showStop(false); $('bStop').onclick = () => { stopLive = true; };
@@ -420,7 +446,7 @@ async function startTrip() {
 $('bTrip').onclick = () => { abrirAjustes(false); if (!trip) startTrip(); };
 
 $('bTrips').onclick = async () => {
-  try { const t = await listTrips(); if (!t.length) return prog('No hay viajes guardados.'); await copy(tripsText(t, tankL())); } catch (e) { prog('Error leyendo registros: ' + e.message); }
+  try { const t = await listTrips(); if (!t.length) return prog('No hay viajes guardados.'); await copy(tripsText(t)); } catch (e) { prog('Error leyendo registros: ' + e.message); }
 };
 // Exportar la grabacion continua como archivo CSV + resumen, con el menu Compartir de Android
 // (WhatsApp, Drive, mail...). El archivo queda en la cache privada de la app; la app no usa internet.
@@ -432,7 +458,7 @@ $('bCsv').onclick = async () => {
     if (!filas) return prog('Todavía no hay grabación continua (empieza con la versión 0.8.0).');
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     const files = [];
-    for (const [name, data] of [[`s10_datos_${stamp}.csv`, csv], [`s10_resumen_${stamp}.txt`, tripsText(t, tankL())]]) {
+    for (const [name, data] of [[`s10_datos_${stamp}.csv`, csv], [`s10_resumen_${stamp}.txt`, tripsText(t)], [`s10_log_${stamp}.txt`, bitacora.texto() || 'sin fallas registradas']]) {
       const w = await Filesystem.writeFile({ path: `export/${name}`, data, directory: Directory.Cache, encoding: Encoding.UTF8, recursive: true });
       files.push(w.uri);
     }

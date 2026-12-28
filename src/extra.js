@@ -34,11 +34,21 @@ export function fixFuelInReport(r) {
 export const supportedSet = (diag) => { const s = new Set(); for (const v of Object.values(diag.sup)) v.forEach((x) => s.add(x)); return s; };
 
 // Respuesta de un solo cuadro CAN: se puede pedir con "1" al final (ver Diag.probarRapido).
-const UN_CUADRO = new Set([0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x23, 0x2C, 0x2D, 0x2F, 0x33, 0x42, 0x49, 0x4A]);
+const UN_CUADRO = new Set([0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x10, 0x5E, 0x23, 0x2C, 0x2D, 0x2F, 0x33, 0x42, 0x49, 0x4A]);
 export async function readAny(diag, pid) {
   for (const msgs of Object.values(await diag.q('01' + hx(pid, 2) + (diag.rapido && UN_CUADRO.has(pid) ? '1' : ''), 2500))) for (const m of msgs)
     if (m.length > 2 && m[0] === 0x41 && m[1] === pid) { try { const v = ALL[pid][2](m.slice(2)); return v == null ? null : r2(v); } catch {} }
   return null;
+}
+
+// Velocidad (0D) y RPM (0C): juntas en un pedido si el adaptador lo acepta.
+export async function readVelRpm(diag) {
+  if (diag.doble) {
+    for (const msgs of Object.values(await diag.q('010C0D' + (diag.rapido ? '1' : ''), 2500))) for (const m of msgs)
+      if (m.length >= 6 && m[0] === 0x41 && m[1] === 0x0C && m[4] === 0x0D) return { 0x0C: ((m[2] << 8) | m[3]) / 4, 0x0D: m[5] };
+    return { 0x0C: null, 0x0D: null };
+  }
+  return { 0x0D: await readAny(diag, 0x0D), 0x0C: await readAny(diag, 0x0C) };
 }
 
 export async function extraSnapshot(diag) {

@@ -174,8 +174,8 @@ export function crearMapa(el, { onVelocidad, onPosicion } = {}) {
     }
     last = ll; vel = v ?? 0; prec = c.accuracy ?? 99;
     ubicacionTema(c.latitude, c.longitude);
-    const ver = onVelocidad ? onVelocidad(v, c.accuracy) : v;
-    q('mp_vel').hidden = ver == null; q('mp_v').textContent = Math.round(ver ?? 0);
+    // el numero sobre el mapa lo pinta el tablero: asi siempre coincide con el grande
+    if (onVelocidad) onVelocidad(v, c.accuracy);
     if (onPosicion) onPosicion(c, p.timestamp || Date.now());
     mover(ll, false);
     if (navegando) guiar(ll);

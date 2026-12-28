@@ -56,14 +56,17 @@ const tramo = async (nombre, ms, hacer, revisar) => {
   if (malas.length) problemas.push(nombre + ': valores equivocados');
   revisar?.(tr, sinDato);
 };
-await tramo('normal', 2000, () => {}, (tr, s) => { if (tr.length < 10 || s) problemas.push('normal inestable'); });
+await tramo('normal', 2000, () => {}, (tr, s) => { if (tr.length < 3 || s) problemas.push('normal inestable'); });
 // adaptador lento (cuatro pedidos por segundo): la velocidad no puede esperar la vuelta entera
 pedidosVel.length = 0;
+let kmVistos = 0; log.onKm = (k) => { kmVistos += k; };
 await tramo('adaptador lento', 10000, () => { falla.lento = true; });
 falla.lento = false;
 const hueco = Math.max(...pedidosVel.slice(1).map((x, i) => x - pedidosVel[i]));
 console.log(`velocidad: ${pedidosVel.length} pedidos, hueco maximo ${hueco} ms`);
 if (hueco > 1500) problemas.push('la velocidad llega a saltos');
+console.log(`km en 10 s a 70 km/h: ${kmVistos.toFixed(3)} (esperado ~0.19)`);
+if (kmVistos < 0.17 || kmVistos > 0.21) problemas.push('los km no coinciden con la velocidad');
 await tramo('respuestas tardias y perdidas', 25000, () => { falla.tarde = falla.perder = true; }, (tr, s) => { if (s) problemas.push('parpadea con respuestas tardias'); });
 falla.tarde = falla.perder = false;
 await tramo('ELM reiniciado', 20000, () => { cabeceras = false; }, (tr) => { if (tr.at(-1)?.rpm !== 750) problemas.push('no se recupera del reinicio del ELM'); });

@@ -1,7 +1,8 @@
 // Registro de viaje: lee en loop los sensores de 5 V + contexto, detecta anomalias,
 // guarda en el telefono (IndexedDB, solo local) un resumen por viaje y el detalle
 // alrededor de cada evento. Solo lectura: todo pasa por Diag.q -> assertSafe.
-import { ALL, readAny, supportedSet, extraPids, pidName, readPidAny, readDid, didName, didHint } from './extra.js';
+import { crearNivel, litrosHora, consumoReciente } from './combustible.js';
+import { ALL, readAny, readVelRpm, supportedSet, extraPids, pidName, readPidAny, readDid, didName, didHint } from './extra.js';
 import { parseFrames, dtcStr } from './elm.js';
 
 const RING = 60;          // muestras guardadas antes de cada evento (~70 s: cubre el intervalo de revision de codigos)
@@ -64,13 +65,14 @@ async function readMil(diag) {
 export function anomalies(s, prev, baro, cur, miss) {
   const a = [];
   for (const [p, v] of Object.entries(s)) {
-    if (v === null) { miss[p] = (miss[p] || 0) + 1; if (miss[p] === 2) a.push(`${ALL[p][0]} sin respuesta (2 lecturas seguidas)`); } else miss[p] = 0;
+    const tope = +p === 0x0C || +p === 0x0D ? 6 : 2;
+    if (v === null) { miss[p] = (miss[p] || 0) + 1; if (miss[p] === tope) a.push(`${ALL[p][0]} sin respuesta (${tope} lecturas seguidas)`); } else miss[p] = 0;
   }
   const rpm = s[0x0C], mariposa = cur[0x6A] ?? 100;
   const d = s[0x49], e = s[0x4A], pd = prev ? prev[0x49] : null, pe = prev ? prev[0x4A] : null;
   const pieQuieto = d != null && pd != null && Math.abs(d - pd) < 2;
   // desfase D/E: con el pedal D quieto y repetido en 2 lecturas seguidas (no es un desfase de tiempo)
-  if (pieQuieto && e != null && Math.abs(e - d / 2) > 6) { miss.pedal = (miss.pedal || 0) + 1; if (miss.pedal === 2) a.push(`Pedal D ${d}% / E ${e}% no concuerdan (pie quieto, 2 lecturas)`); } else miss.pedal = 0;
+  if (pieQuieto && e != null && Math.abs(e - d / 2) > 6) { miss.pedal = (miss.pedal || 0) + 1; if (miss.pedal === 2) a.push(`Pedal D ${d}% / E ${e}% no concuerdan (pie quieto, 2 lecturas)`); } else if (d != null && e != null) miss.pedal = 0;
   if (d != null && (d < 3 || d > 97)) a.push(`Pedal D en extremo (${d}%)`);
   if (e != null && (e < 1 || e > 97)) a.push(`Pedal E en extremo (${e}%)`);
   const map = s[0x0B];
@@ -79,7 +81,7 @@ export function anomalies(s, prev, baro, cur, miss) {
   // > 600 rpm: al apagar el motor las RPM caen por debajo del ralenti y el MAP baja a vacio
   // 2 lecturas seguidas: al apagar el motor la mariposa cierra y el MAP cae a vacio un instante
   // (la mariposa se lee cada varias vueltas y puede figurar abierta todavia)
-  if (map != null && rpm != null && rpm > 600 && mariposa > 10 && map < 40) { miss.mapLow = (miss.mapLow || 0) + 1; if (miss.mapLow === 2) a.push(`MAP muy bajo (${map} kPa) en marcha, 2 lecturas`); } else miss.mapLow = 0;
+  if (map != null && rpm != null && rpm > 600 && mariposa > 10 && map < 40) { miss.mapLow = (miss.mapLow || 0) + 1; if (miss.mapLow === 2) a.push(`MAP muy bajo (${map} kPa) en marcha, 2 lecturas`); } else if (map != null) miss.mapLow = 0;
   const rail = s[0x23];
   if (rail != null && rpm != null && rpm > 600 && mariposa > 10 && rail < 15000) a.push(`Presion rail baja (${rail} kPa) en marcha`);
   if (prev && pieQuieto && mariposa > 10) for (const [p, lim] of [[0x0B, 60], [0x23, 60000]]) {
@@ -89,79 +91,82 @@ export function anomalies(s, prev, baro, cur, miss) {
   return a;
 }
 
-// Rapidos: se leen en cada vuelta (tablero fluido y deteccion de cortes en los sensores de 5 V).
-// Lentos: rotan de a 2 por vuelta; entre lecturas se usa el ultimo valor conocido.
+// Velocidad y RPM se leen en cada paso (cada ~0,5 s). En el mismo paso va UN turno de lo demas:
+// los turnos se reparten asi los datos del tablero no frenan a la velocidad.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export const FAST = [0x0C, 0x0D, 0x0B, 0x49, 0x4A, 0x23];
-// Posibles lecturas de las referencias de 5 V (hipotesis: fijos en 247/247/229 = 4,84/4,84/4,49 V
-// con la escala GM x5/255 en el viaje del 18/11). Se vigilan para ver si alguno cae con el P0641.
-export const WATCH5V = [0x20D9, 0x20DF, 0x20DE];
-export const SLOW = [0x05, 0x2F, 0x42, 0x04, 0x33, 0x2C, 0x2D, 0x6A];
+// El pedal va en el mismo turno que MAP y rail: las reglas de caida comparan con el pie quieto.
+export const TURNOS = [[0x0B, 0x49], [0x10, 0x04], [0x23, 0x49], [0x0B, 0x49], [0x10, 0x04], [0x49, 0x4A]];
+export const SLOW = [0x05, 0x42, 0x2F, 0x6A, 0x33, 0x5E];
+const CADA_LENTO = 3, CADA_EXTRA = 8; // cada tantos pasos: un dato lento / un PID extra o de GM
+export const CADA_MS = 500;
+const HUECO_KM_MS = 30000; // hueco maximo entre dos velocidades para sumar distancia
 // Un pedido sin respuesta no borra el dato en pantalla: se mantiene el ultimo bueno hasta esta
 // antiguedad. Pasado ese tiempo se muestra "sin dato" (y no se manda como actual a la telemetria).
 export const VIGENCIA = { rapido: 8000, lento: 45000 };
 const median = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
 
 export class TripLogger {
-  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.onRapido = opts.onRapido || (() => {}); this.cadaRapida = opts.cadaRapida ?? 800; this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; this.varPrev = opts.varPrev || []; }
+  constructor(diag, ui, opts = {}) { this.diag = diag; this.ui = ui; this.stop = false; this.dids = opts.dids || []; this.reconnect = opts.reconnect; this.onLink = opts.onLink || (() => {}); this.onRapido = opts.onRapido || (() => {}); this.cadaMs = opts.cadaMs ?? CADA_MS; this.nivel = opts.nivel || crearNivel(); this.onNivel = opts.onNivel || (() => {}); this.onKm = opts.onKm || (() => {}); this.onBitacora = opts.onBitacora || (() => {}); this.vigencia = opts.vigencia || VIGENCIA; this.version = opts.version; }
   async run() {
     const sup = supportedSet(this.diag);
-    const fast = FAST.filter((p) => sup.has(p)), slow = SLOW.filter((p) => sup.has(p));
-    const pids = [...fast, ...slow];
-    // grabacion continua: ademas, todo PID que el ECM ofrezca y los PIDs GM (22) encontrados con "Explorar"
+    const turnos = TURNOS.map((g) => g.filter((p) => sup.has(p))).filter((g) => g.length);
+    const slow = SLOW.filter((p) => sup.has(p));
+    const pids = [...new Set([0x0C, 0x0D, ...turnos.flat(), ...slow])].filter((p) => sup.has(p));
+    // grabacion continua: ademas, los PIDs que el ECM ofrezca y los PIDs GM (22) encontrados con
+    // "Explorar". Van de a uno y cada varios pasos: no hacen falta para el tablero.
     const extra = [...extraPids(this.diag, pids).map((p) => ({ k: 'p' + p, name: pidName(p), read: () => readPidAny(this.diag, p) })),
-      ...[...new Set([...(this.dids || []), ...WATCH5V])].map((d) => ({ k: 'd' + d, name: didName(d), read: () => readDid(this.diag, d), watch: WATCH5V.includes(d) }))];
+      ...[...new Set(this.dids || [])].map((d) => ({ k: 'd' + d, name: didName(d), read: () => readDid(this.diag, d) }))];
     const cols = [...pids.map((p) => ALL[p][0]), ...extra.map((x) => x.name), 'Tension adaptador (ATRV)'];
     const t0 = Date.now();
     const trip = { id: new Date(t0).toISOString(), inicio: new Date(t0).toISOString(), pids: pids.map((p) => ALL[p][0]),
       muestras: 0, columnas: ['ms', ...pids.map((p) => ALL[p][0])], stats: {}, eventos: [], dtc_inicio: [], dtc_fin: [], mil_inicio: null, mil_fin: null,
-      km: 0, nivel_inicio: null, nivel_fin: null, ultimo: {}, columnas_filas: ['ms', ...cols], filas: 0, version: this.version };
+      km: 0, litros: 0, nivel_inicio: null, nivel_fin: null, cargas: [], ultimo: {}, columnas_filas: ['ms', ...cols], filas: 0, version: this.version };
     await pruneRows().catch(() => {});
-    const xv = {}, varPrev = new Set(this.varPrev || []); let ci = 0, loopN = 0;
-    for (const x of extra) { x.n = 0; x.changed = false; x.last = undefined; }
-    // vigilancia rapida de los posibles PIDs de referencia 5 V: 2 por vuelta (cada uno ~cada 2 s)
-    const wx = extra.filter((x) => x.watch), wbase = {}, wnull = {}; let wi = 0;
-    // Velocidad y RPM no esperan a que termine la vuelta (con muchos PIDs tarda varios segundos):
-    // antes de cada otro pedido se releen si ya paso el plazo.
-    let ultRapida = 0, anotarRapida = () => {};
-    const rapidas = async () => {
-      if (this.stop || Date.now() - ultRapida < this.cadaRapida) return;
-      ultRapida = Date.now();
-      for (const p of [0x0D, 0x0C]) if (fast.includes(p)) {
-        const v = await readAny(this.diag, p);
-        if (v !== null && !(p === 0x0D && v === 255)) { anotarRapida({ [p]: v }); this.onRapido(p, v, Date.now()); }
-      }
-    };
-    const readWatch = async () => {
-      for (let k = 0; k < 1 && wx.length && !this.stop; k++) {
-        const x = wx[wi++ % wx.length]; if ((wnull[x.k] || 0) >= 3) continue; // el ECM no lo tiene
-        await rapidas(); const v = await x.read(); xv[x.k] = v;
-        if (typeof v !== 'number') { wnull[x.k] = (wnull[x.k] || 0) + 1; continue; }
-        wnull[x.k] = 0; const b = (wbase[x.k] ||= []); if (b.length < 5) b.push(v);
-      }
-    };
-    const hot = (x) => !x.watch && ( x.changed || x.n < 2 || varPrev.has(x.k));
-    const readX = async (x) => { await rapidas(); const v = await x.read(); if (x.n && v != null && x.last != null && v !== x.last) x.changed = true; if (v != null) x.last = v; x.n++; xv[x.k] = v; };
-    let xi = 0, nextRv = 0, rv = null, rows = [], block = 0;
+    const xv = {};
+    let rows = [], block = 0, rv = null;
     const flushRows = async () => { if (!rows.length) return; const r = rows; rows = []; trip.filas += r.length; await saveRows(trip.id, block++, r).catch(() => {}); };
     const pushRow = (vals, now) => rows.push([now - t0, ...pids.map((p) => vals[p] ?? null), ...extra.map((x) => xv[x.k] ?? null), rv]);
-    trip.dtc_inicio = (await readDtcs(this.diag).catch(() => null)) ?? []; trip.mil_inicio = await readMil(this.diag).catch(() => null);
-    let lastDtc = trip.dtc_inicio.join(','), lastMil = trip.mil_inicio, nextDtc = Date.now() + DTC_EVERY_MS;
     const ring = []; let prev = null, pend = []; let lastSave = Date.now();
     const cur = {}; // ultimo valor conocido de cada PID
     const miss = {}; // lecturas sin respuesta seguidas por PID
     const visto = {}; // cuando se leyo bien por ultima vez
     const anotar = (vals) => { const t = Date.now(); for (const [p, v] of Object.entries(vals)) if (v !== null) { cur[p] = v; visto[p] = t; } };
-    const vencer = () => { const t = Date.now(); for (const p of pids) if (cur[p] != null && t - visto[p] > (fast.includes(p) ? this.vigencia.rapido : this.vigencia.lento)) cur[p] = null; };
-    anotarRapida = anotar;
-    let mudas = 0; // vueltas seguidas sin que la camioneta conteste nada
+    const vencer = () => { const t = Date.now(); for (const p of pids) if (cur[p] != null && t - visto[p] > (p === 0x0D || p === 0x0C || TURNOS.flat().includes(p) ? this.vigencia.rapido : this.vigencia.lento)) cur[p] = null; };
+
+    // velocidad y RPM: cada vez que llegan suman distancia y actualizan el velocimetro
+    let lastSpeed = null, lastSpeedT = 0, ritmo = { n: 0, max: 0, desde: Date.now() };
+    const fresh = {};
+    const rapidas = async () => {
+      if (this.stop) return;
+      const r = await readVelRpm(this.diag), now = Date.now();
+      if (r[0x0D] === 255) r[0x0D] = null; // valor invalido que manda el ECM al cortar contacto
+      for (const p of [0x0D, 0x0C]) {
+        fresh[p] = r[p];
+        if (r[p] !== null) { anotar({ [p]: r[p] }); this.onRapido(p, r[p], now); }
+      }
+      const v = r[0x0D];
+      this.nivel.velocidad(v);
+      if (v === null) return;
+      const dt = now - lastSpeedT;
+      if (lastSpeed != null && dt < HUECO_KM_MS) {
+        const km = ((v + lastSpeed) / 2) * dt / 3600000;
+        trip.km += km; this.onKm(km);
+        ritmo.n++; ritmo.max = Math.max(ritmo.max, dt);
+      }
+      lastSpeed = v; lastSpeedT = now;
+    };
+    const leer = async (p) => { const v = await readAny(this.diag, p); fresh[p] = v; return v; };
+
+    trip.dtc_inicio = (await readDtcs(this.diag).catch(() => null)) ?? []; trip.mil_inicio = await readMil(this.diag).catch(() => null);
+    let lastDtc = trip.dtc_inicio.join(','), lastMil = trip.mil_inicio, nextDtc = Date.now() + DTC_EVERY_MS;
+    let mudas = 0; // pasos seguidos sin que la camioneta conteste nada
     try {
+      this.diag.st = 'ATST32'; await this.diag.e.cmd('ATST32'); // espera maxima corta: el ECM contesta en < 50 ms
       await this.diag.probarRapido?.();
       for (const p of slow) anotar({ [p]: await readAny(this.diag, p) });
     } catch {} // si fallo, el bucle reconecta
+    this.onBitacora('LECTURA', `respuesta unica: ${this.diag.rapido ? 'si' : 'no'}, velocidad y RPM juntas: ${this.diag.doble ? 'si' : 'no'}`);
     const baro = cur[0x33] ?? null;
-    // combustible: mediana de lecturas con la camioneta quieta (en movimiento el gasoil se mueve)
-    const nivStart = [], nivEnd = []; let lastSpeedT = null, lastSpeed = null, si = 0;
     // el mismo motivo (sin contar los numeros) dentro de 30 s no se repite
     let lastEvKey = '', lastEvT = 0;
     const event = (motivo) => {
@@ -172,26 +177,28 @@ export class TripLogger {
       const ev = { t: new Date().toISOString(), seg: Math.round((Date.now() - t0) / 1000), motivo, antes: ring.slice(), despues: [] };
       trip.eventos.push(ev); pend.push(ev); this.ui(trip, motivo);
     };
-    let fallos = 0, lowV = false, keyOff = false;
+    // lo que ve el tablero y la telemetria: el nivel de gasoil filtrado, no el que salta
+    const publicar = () => { trip.ultimo = { ...cur, baro, 0x2F: Object.values(cur).some((v) => v != null) ? this.nivel.valor() : null }; trip.velT = visto[0x0D]; this.ui(trip); };
+    let fallos = 0, lowV = false, keyOff = false, paso = 0, ti = 0, si = 0, xi = 0, nextRv = 0, ultFila = 0, ultComb = Date.now();
     while (!this.stop) {
       // En segundo plano (p.ej. WhatsApp) se pausa la lectura; al volver se sigue.
-      // El hueco no suma km (la integracion ignora huecos > 10 s).
       if (typeof document !== 'undefined' && document.hidden) {
-        if (!trip.pausas) trip.pausas = 0;
-        trip.pausas++;
+        trip.pausas = (trip.pausas || 0) + 1;
+        this.onBitacora('APP', 'quedo en segundo plano: lectura en pausa');
         while (document.hidden && !this.stop) await sleep(400);
+        this.onBitacora('APP', 'volvio a la pantalla');
         continue;
       }
-      const fresh = {};
+      const inicio = Date.now();
+      for (const k of Object.keys(fresh)) delete fresh[k];
       try {
-        for (const p of fast) { if (this.stop) break; if (p !== 0x0D && p !== 0x0C) await rapidas(); fresh[p] = await readAny(this.diag, p); if (p === 0x0D) ultRapida = Date.now(); }
-        for (let k = 0; k < 1 && slow.length && !this.stop; k++) { const p = slow[si++ % slow.length]; await rapidas(); fresh[p] = await readAny(this.diag, p); }
-        // PIDs extra: los que cambian (o todavia no se sabe) se leen seguido; los que quedaron fijos
-        // en este viaje y en los anteriores, uno cada 5 vueltas. Asi 375 PIDs GM no frenan a los utiles.
-        for (let k = 0, g = 0; k < 1 && g < extra.length && !this.stop; g++) { const x = extra[xi++ % extra.length]; if (!hot(x)) continue; await readX(x); k++; }
-        if (++loopN % 5 === 0 && extra.length && !this.stop) for (let g = 0; g < extra.length; g++) { const x = extra[ci++ % extra.length]; if (hot(x) || x.watch) continue; await readX(x); break; }
-        await readWatch();
         await rapidas();
+        paso++;
+        if (paso % CADA_EXTRA === 0 && extra.length) { const x = extra[xi++ % extra.length]; const v = await x.read(); if (v != null) xv[x.k] = v; }
+        else if (paso % CADA_LENTO === 0 && slow.length) {
+          const p = slow[si++ % slow.length];
+          if (p !== 0x2F || cur[0x0D] === 0) await leer(p); // el nivel solo con la camioneta quieta
+        } else if (turnos.length) for (const p of turnos[ti++ % turnos.length]) await leer(p);
         if (Date.now() > nextRv && !this.stop) { nextRv = Date.now() + 10000; const v = parseFloat(String((await this.diag.e.cmd('ATRV')).join(''))); rv = Number.isFinite(v) ? v : null; }
         if (fallos) { fallos = 0; this.onLink(true); }
       } catch (e) {
@@ -199,111 +206,103 @@ export class TripLogger {
         // reconfigura. No se abandona el viaje: se insiste hasta que vuelva o se toque Detener.
         if (this.stop) break;
         fallos++;
+        if (fallos === 1) this.onBitacora('CORTE', String((e && e.message) || e));
         await flushRows(); await saveTrip(trip).catch(() => {});
         this.onLink(false);
-        vencer(); trip.ultimo = { ...cur, baro }; trip.velT = visto[0x0D]; this.ui(trip);
+        vencer(); publicar();
         await sleep(Math.min(1000 * fallos, 8000));
         if (this.stop) break;
-        try { await this.reconnect?.(); await this.diag.setup?.(); } catch {}
+        try { await this.reconnect?.(); await this.diag.setup?.(); } catch (e2) { this.onBitacora('RECONEXION', String((e2 && e2.message) || e2)); }
         continue;
       }
       if (this.stop) break;
-      // 255 km/h es el valor invalido que manda el ECM al cortar contacto
-      if (fresh[0x0D] === 255) fresh[0x0D] = null;
       // Contacto cortado: tension del modulo < 5 V o nada contesta. El ECM sigue respondiendo unos
       // segundos mientras se apaga, con valores que no sirven para alarmas, estadisticas ni codigos.
       if (fresh[0x42] != null) lowV = fresh[0x42] < 5;
       const mudo = Object.values(fresh).every((x) => x === null);
       keyOff = lowV || mudo;
       mudas = mudo ? mudas + 1 : 0;
+      const now = Date.now();
       if (keyOff) {
         trip.contacto_cortado = (trip.contacto_cortado || 0) + 1;
-        pushRow({ ...cur, ...fresh }, Date.now()); // se graba igual (sirve ver como se apagan los sensores)
-        vencer(); trip.ultimo = { ...cur, baro }; trip.velT = visto[0x0D]; this.ui(trip);
+        if (now - ultFila >= 1000) { ultFila = now; pushRow({ ...cur, ...fresh }, now); } // se graba igual (sirve ver como se apagan los sensores)
+        vencer(); publicar(); ultComb = now; lastSpeed = null;
         // nada contesta: contacto cortado o adaptador reiniciado. Reconfigurarlo no molesta al auto.
         if (mudas === 3 || (mudas && mudas % 15 === 0)) { try { await this.diag.setup?.(); } catch {} }
+        await sleep(Math.max(0, this.cadaMs - (Date.now() - inicio)));
         continue;
       }
-      const now = Date.now();
       anotar(fresh); vencer();
       trip.muestras++;
-      // distancia: integra la velocidad entre lecturas (trapecio), ignora huecos > 10 s
-      const v = fresh[0x0D];
-      if (v != null) {
-        if (lastSpeed != null && now - lastSpeedT < 10000) trip.km += ((v + lastSpeed) / 2) * (now - lastSpeedT) / 3600000;
-        lastSpeed = v; lastSpeedT = now;
+      // gasoil: consumo con el aire y la carga; nivel solo con la camioneta quieta
+      const lh = litrosHora({ rpm: cur[0x0C], carga: cur[0x04], maf: cur[0x10], map: cur[0x0B], kmh: cur[0x0D], directo: cur[0x5E] });
+      if (lh != null && now - ultComb < HUECO_KM_MS) trip.litros += lh * (now - ultComb) / 3600000;
+      ultComb = now;
+      if (fresh[0x2F] != null) {
+        const r = this.nivel.muestra(fresh[0x2F], now);
+        if (r?.carga) { trip.cargas.push({ t: new Date(now).toISOString(), de: Math.round(r.carga[0]), a: Math.round(r.carga[1]) }); this.onBitacora('CARGA', `gasoil ${Math.round(r.carga[0])}% -> ${Math.round(r.carga[1])}%`); }
+        if (this.nivel.confirmado() != null) this.onNivel(this.nivel.confirmado());
       }
-      if (fresh[0x2F] != null && (cur[0x0D] ?? 0) === 0) {
-        if (trip.km < 0.2) { nivStart.push(fresh[0x2F]); if (nivStart.length > 15) nivStart.shift(); }
-        nivEnd.push(fresh[0x2F]); if (nivEnd.length > 15) nivEnd.shift();
-      }
-      trip.nivel_inicio = median(nivStart); trip.nivel_fin = median(nivEnd);
+      trip.nivel_inicio ??= this.nivel.valor(); trip.nivel_fin = this.nivel.valor() ?? trip.nivel_fin;
       for (const [p, val] of Object.entries(fresh)) { const st = (trip.stats[ALL[p][0]] ||= { min: null, max: null, sin_resp: 0 });
         if (val === null) st.sin_resp++; else { st.min = st.min === null ? val : Math.min(st.min, val); st.max = st.max === null ? val : Math.max(st.max, val); } }
-      const row = [now - t0, ...pids.map((p) => cur[p] ?? null)];
-      pushRow(cur, now);
-      for (const ev of pend) ev.despues.push(row);
-      pend = pend.filter((ev) => ev.despues.length < AFTER);
-      // "sin respuesta" solo cuenta para lo leido en esta vuelta
+      // una fila por segundo alcanza para revisar despues
+      if (now - ultFila >= 1000) {
+        ultFila = now;
+        const row = [now - t0, ...pids.map((p) => cur[p] ?? null)];
+        pushRow(cur, now);
+        for (const ev of pend) ev.despues.push(row);
+        pend = pend.filter((ev) => ev.despues.length < AFTER);
+        ring.push(row); if (ring.length > RING) ring.shift();
+      }
+      // "sin respuesta" solo cuenta para lo leido en este paso
       const an = anomalies(fresh, prev, baro, cur, miss);
-      for (const x of wx) { const v = xv[x.k], b = wbase[x.k];
-        if (typeof v === 'number' && b && b.length >= 5) { const base = median(b); if (v <= base - 5) an.push(`Posible caida de referencia 5 V: ${x.name} ${base} -> ${v} (~${(v * 5 / 255).toFixed(2)} V)`); } }
       if (an.length) event(an.join('; '));
-      ring.push(row); if (ring.length > RING) ring.shift();
       prev = { ...cur };
-      trip.ultimo = { ...cur, baro, ref5v: wx.map((x) => xv[x.k]).filter((v) => typeof v === 'number').map((v) => Math.round(v * 500 / 255) / 100) };
-      trip.velT = visto[0x0D];
+      if (now - ritmo.desde >= 60000) {
+        if (ritmo.n) this.onBitacora('RITMO', `velocidad cada ${Math.round((now - ritmo.desde) / ritmo.n)} ms (peor ${ritmo.max} ms)`);
+        ritmo = { n: 0, max: 0, desde: now };
+      }
+      publicar();
       if (now > nextDtc) {
         nextDtc = now + DTC_EVERY_MS;
-        const dt = await readDtcs(this.diag).catch(() => null), mil = await readMil(this.diag).catch(() => null);
-        if (dt !== null && dt.join(',') !== lastDtc) event(`Codigos cambiaron: [${lastDtc}] -> [${dt.join(',')}]`);
-        if (mil !== null && mil !== lastMil) event(`Testigo MIL ${mil ? 'ENCENDIO' : 'se apago'}`);
-        if (dt !== null) { lastDtc = dt.join(','); trip.dtc_actual = dt; }
-        if (mil !== null) { lastMil = mil; trip.mil_actual = mil; }
+        try {
+          const dt = await readDtcs(this.diag); await rapidas(); const mil = await readMil(this.diag);
+          if (dt !== null && dt.join(',') !== lastDtc) event(`Codigos cambiaron: [${lastDtc}] -> [${dt.join(',')}]`);
+          if (mil !== null && mil !== lastMil) event(`Testigo MIL ${mil ? 'ENCENDIO' : 'se apago'}`);
+          if (dt !== null) { lastDtc = dt.join(','); trip.dtc_actual = dt; }
+          if (mil !== null) { lastMil = mil; trip.mil_actual = mil; }
+        } catch {} // si fue un corte, el proximo paso reconecta
       }
       if (now - lastSave > 30000) { trip.fin = new Date().toISOString(); await flushRows(); await saveTrip(trip).catch(() => {}); lastSave = now; }
-      this.ui(trip);
+      await sleep(Math.max(0, this.cadaMs - (Date.now() - inicio)));
     }
     // con el contacto cortado el ECM contesta "sin codigos" y testigo apagado aunque no sea asi:
     // en ese caso valen los ultimos leidos con el contacto puesto
     const known = trip.dtc_actual || trip.dtc_inicio, knownMil = trip.mil_actual ?? trip.mil_inicio;
     if (keyOff) { trip.dtc_fin = known; trip.mil_fin = knownMil; }
     else { trip.dtc_fin = (await readDtcs(this.diag).catch(() => null)) ?? known; trip.mil_fin = (await readMil(this.diag).catch(() => null)) ?? knownMil; }
+    this.diag.st = null; await this.diag.e?.cmd('ATST96').catch(() => {});
     trip.fin = new Date().toISOString(); trip.duracion_min = Math.round((Date.now() - t0) / 600) / 100;
-    trip.km = Math.round(trip.km * 100) / 100;
-    trip.extra_variables = extra.filter((x) => x.changed).map((x) => x.k);
+    trip.km = Math.round(trip.km * 100) / 100; trip.litros = Math.round(trip.litros * 100) / 100;
     await flushRows();
     await saveTrip(trip);
     return trip;
   }
 }
 
-// Consumo. El sensor de nivel tiene resolucion de 1 % (~0,76 L): restar viaje por viaje pierde
-// lo que no llega a 1 % en cada uno. Por eso se encadenan los viajes seguidos (el siguiente
-// arranca con el mismo nivel con que termino el anterior, +-1,5 %) y se usa nivel inicial del
-// primero menos nivel final del ultimo. Si entre viajes el nivel cambia (carga de combustible o
-// manejo sin grabar) empieza un tramo nuevo.
-export function fuelSummary(trips, tankL) {
-  const ts = trips.filter((t) => t.nivel_inicio != null && t.nivel_fin != null).sort((a, b) => a.id.localeCompare(b.id));
-  const tramos = [];
-  for (const t of ts) {
-    const cur = tramos[tramos.length - 1];
-    if (cur && Math.abs(t.nivel_inicio - cur.fin) <= 1.5) { cur.fin = t.nivel_fin; cur.km += t.km || 0; cur.viajes++; }
-    else tramos.push({ inicio: t.nivel_inicio, fin: t.nivel_fin, km: t.km || 0, viajes: 1 });
-  }
-  let km = 0, litros = 0;
-  for (const tr of tramos) if (tr.km > 0 && tr.inicio >= tr.fin) { km += tr.km; litros += (tr.inicio - tr.fin) / 100 * tankL; }
-  const kmTot = trips.reduce((a, t) => a + (t.km || 0), 0);
-  return { km: Math.round(kmTot * 10) / 10, km_medidos: Math.round(km * 10) / 10, litros: Math.round(litros * 10) / 10,
-    viajes: trips.length, tramos: tramos.length, l100: km >= 50 && litros > 0 ? Math.round(litros / km * 1000) / 10 : null };
+// Resumen de viajes guardados: km, litros estimados y consumo de los ultimos dias.
+export function fuelSummary(trips, ahora = Date.now()) {
+  const km = trips.reduce((a, t) => a + (t.km || 0), 0), litros = trips.reduce((a, t) => a + (t.litros || 0), 0);
+  return { km: Math.round(km * 10) / 10, litros: Math.round(litros * 10) / 10, viajes: trips.length, l100: consumoReciente(trips, ahora) };
 }
 
-export function tripsText(trips, tankL = 76) {
-  const f = fuelSummary(trips, tankL);
-  const head = `RESUMEN: ${f.viajes} viajes, ${f.km} km (${f.km_medidos} km con nivel continuo, ${f.tramos} tramo/s), ~${f.litros} L (tanque ${tankL} L) -> ${f.l100 ?? 'faltan km (min 50)'} L/100km\n\n`;
+export function tripsText(trips) {
+  const f = fuelSummary(trips);
+  const head = `RESUMEN: ${f.viajes} viajes, ${f.km} km, ~${f.litros} L estimados -> ${f.l100 ? f.l100.toFixed(1) : 'faltan km (min 20 en 7 dias)'} L/100km\n\n`;
   return head + trips.sort((a, b) => a.id.localeCompare(b.id)).map((t) => [
     `=== VIAJE ${t.inicio} (${t.duracion_min ?? '?'} min, ${t.muestras} muestras) ===`,
-    `Km: ${t.km ?? '?'} | Nivel tanque inicio ${t.nivel_inicio ?? '?'}% fin ${t.nivel_fin ?? '?'}%`,
+    `Km: ${t.km ?? '?'} | Litros estimados: ${t.litros ?? '?'} | Nivel tanque inicio ${t.nivel_inicio ?? '?'}% fin ${t.nivel_fin ?? '?'}%`,
     `Codigos inicio: ${t.dtc_inicio.join(', ') || '-'} | fin: ${(t.dtc_fin || []).join(', ') || '-'} | MIL inicio ${t.mil_inicio ? 'ON' : 'off'} fin ${t.mil_fin ? 'ON' : 'off'}`,
     ...Object.entries(t.stats).map(([k, s]) => `  ${k}: min ${s.min ?? '-'} max ${s.max ?? '-'}${s.sin_resp ? ` (${s.sin_resp} sin resp.)` : ''}`),
     `Eventos: ${t.eventos.length}`,

@@ -108,7 +108,7 @@ function html(conMapa, conEntorno, foto, fotoAtras) {
   return `
 <section class="tb-left">
   <div class="tb-st"><span class="tb-mil" id="tb_mil" hidden title="Testigo de motor">${ic('mil')}</span><span class="tb-sp"></span><span class="tb-link" id="tb_link"><i></i><em id="tb_linkt">ELM327</em></span></div>
-  <div class="tb-speed"><b id="tb_spd">–</b><small>km/h</small></div>
+  <div class="tb-speed"><svg class="tb-arc" viewBox="0 0 200 118" aria-hidden="true"><path class="fondo" d="M14 108A86 86 0 0 1 186 108"/><path class="valor" id="tb_arc" pathLength="100" d="M14 108A86 86 0 0 1 186 108"/><path class="marca" id="tb_lim" d=""/></svg><b id="tb_spd">–</b><small>km/h</small></div>
   <div class="tb-row1">
     <span class="tb-prnd" id="tb_prnd"><span>P</span><span>R</span><span>N</span><span>D</span></span>
     <span class="tb-load"><span id="tb_loadb"></span></span>
@@ -136,6 +136,7 @@ function html(conMapa, conEntorno, foto, fotoAtras) {
       <span class="tb-hs" data-z="motor" style="left:29%;top:40%"></span><span class="tb-hs" data-z="turbo" style="left:38%;top:55%"></span>
       <span class="tb-hs" data-z="bateria" style="left:17%;top:42%"></span><span class="tb-hs" data-z="tanque" style="left:84%;top:58%"></span>
       <span class="tb-hs" data-z="puerta" style="left:58%;top:47%"></span><span class="tb-hs" data-z="luz" style="left:56%;top:24%"></span></div>` : SIDE}
+    <div class="tb-mant" id="tb_mant"></div>
     <div class="tb-evs" id="tb_evs"></div>
     <div class="tb-codes" id="tb_codes"></div>
     <p class="tb-note" id="tb_note"></p>
@@ -251,16 +252,45 @@ export function createTablero(root, opts = {}) {
   const frame = (ahora = 0) => {
     if (!alive) return;
     // mismo suavizado con la pantalla rapida o lenta
-    const paso = reduce ? 1 : 1 - Math.exp(-Math.min(200, ahora - antes) / 350); antes = ahora;
+    const paso = reduce ? 1 : 1 - Math.exp(-Math.min(200, ahora - antes) / 200); antes = ahora;
     target.spd = veloc.valor();
     for (const k of ['spd', 'rpm']) if (target[k] != null) shown[k] += (target[k] - shown[k]) * paso;
-    $('tb_spd').textContent = target.spd == null ? '–' : String(Math.round(shown.spd));
+    const txt = target.spd == null ? '–' : String(Math.round(shown.spd));
+    $('tb_spd').textContent = txt;
+    // el mismo numero sobre el mapa
+    const mv = root.querySelector('#mp_v'), caja = root.querySelector('#mp_vel');
+    if (mv) { mv.textContent = txt; caja.hidden = target.spd == null; }
+    pintarArco(target.spd == null ? 0 : shown.spd);
     $('tb_rpm').textContent = target.rpm == null ? '–' : fmt(Math.round(shown.rpm / 10) * 10);
     // marcas del carril que avanzan con la velocidad
     if (lane && !reduce) { off = (off + shown.spd * 0.06) % 40; lane.style.strokeDashoffset = String(-off); }
     raf = requestAnimationFrame(frame);
   };
   raf = requestAnimationFrame(frame);
+
+  // velocimetro en arco: celeste, ambar cerca del limite (90 %) y rojo al pasarlo
+  const TOPE = 180;
+  let arcoAntes = '';
+  function pintarArco(v) {
+    const lim = (opts.limite && opts.limite()) || 120;
+    const p = clamp(v / TOPE, 0, 1) * 100, nivel = v > lim ? 'bad' : v >= lim * 0.9 ? 'warn' : '';
+    const clave = `${p.toFixed(1)}${nivel}${lim}`;
+    if (clave === arcoAntes) return;
+    arcoAntes = clave;
+    $('tb_arc').style.strokeDasharray = `${p} 100`;
+    root.querySelector('.tb-speed').dataset.nivel = nivel;
+    const a = Math.PI * (1 - clamp(lim / TOPE, 0, 1)), pt = (r) => `${(100 + r * Math.cos(a)).toFixed(1)} ${(108 - r * Math.sin(a)).toFixed(1)}`;
+    $('tb_lim').setAttribute('d', `M${pt(78)}L${pt(96)}`);
+  }
+
+  // tarjeta de mantenimientos (en la ficha de la camioneta)
+  function pintarMant() {
+    const m = opts.mant && opts.mant();
+    if (!m) return;
+    $('tb_mant').innerHTML = `<h3>Mantenimientos${m.km != null ? ` <span>${fmt(m.km)} km</span>` : ''}</h3>`
+      + m.items.map((x) => `<div class="tb-a ${x.nivel || 'nada'}"><i></i><b>${x.nombre}</b>${esc(x.texto)}</div>`).join('');
+  }
+  pintarMant(); const mt = setInterval(pintarMant, 30000);
 
   const clock = () => { $('tb_clock').textContent = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }); };
   clock(); const ct = setInterval(clock, 15000);
@@ -302,7 +332,7 @@ export function createTablero(root, opts = {}) {
     $('tb_range').textContent = L != null && fs.l100 ? `${fmt(Math.round(L / fs.l100 * 100 / 5) * 5)} km` : lv != null ? `${fmt(lv)} %` : '–';
     $('tb_fuelb').style.width = (lv ?? 0) + '%';
     root.querySelector('.tb-fb').classList.toggle('low', lv != null && lv < 12);
-    $('tb_l100').textContent = fmt(fs.l100, 1);
+    $('tb_l100').textContent = fmt(fs.viaje ?? fs.l100, 1);
     $('tb_km').textContent = fmt(trip.km || 0, 1);
     const sec = Math.max(0, Math.round((Date.now() - Date.parse(trip.inicio)) / 1000));
     $('tb_time').textContent = sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, '0')} h` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -318,10 +348,7 @@ export function createTablero(root, opts = {}) {
     $('tb_alerts').innerHTML = chips(al.slice(0, 2)) + (al.length > 2 ? `<div class="tb-more">y ${al.length - 2} más en la ficha de la camioneta</div>` : '');
     $('tb_codes').innerHTML = al.length ? chips(al) : '<div class="tb-a ok"><i></i>Sin alertas ni códigos</div>';
     const evs = (trip.eventos || []).length;
-    $('tb_note').textContent = [
-      evs ? `${evs} evento${evs === 1 ? '' : 's'} grabado${evs === 1 ? '' : 's'} en este viaje` : 'Grabando el viaje',
-      u.ref5v && u.ref5v.length ? `Ref. 5 V: ${u.ref5v.map((x) => fmt(x, 2)).join(' / ')} V` : '',
-    ].filter(Boolean).join(' · ');
+    $('tb_note').textContent = evs ? `${evs} evento${evs === 1 ? '' : 's'} grabado${evs === 1 ? '' : 's'} en este viaje` : 'Grabando el viaje';
   }
 
   // Eventos de la camioneta: la ficha con la foto se abre sola y se cierra cuando terminan.
@@ -353,7 +380,7 @@ export function createTablero(root, opts = {}) {
   };
 
   return {
-    update, setVista, setProximidad, evento,
+    update, setVista, setProximidad, evento, pintarMant,
     // devuelve la velocidad que se esta mostrando, para que el mapa muestre la misma
     velGps(kmh, precision) { veloc.gps(kmh, precision); return veloc.valor(); },
     // velocidad (0D) y RPM (0C) que llegan entre vuelta y vuelta
@@ -364,7 +391,7 @@ export function createTablero(root, opts = {}) {
     setCamara(texto) { $('tb_camt').textContent = texto; },
     setLink(text, ok = true) { $('tb_linkt').textContent = text; $('tb_link').classList.toggle('off', !ok); },
     get trip() { return trip0; },
-    destroy() { alive = false; cancelAnimationFrame(raf); clearInterval(ct); root.innerHTML = ''; root.classList.remove('tb', 'sim', 'nomap'); },
+    destroy() { alive = false; cancelAnimationFrame(raf); clearInterval(ct); clearInterval(mt); root.innerHTML = ''; root.classList.remove('tb', 'sim', 'nomap'); },
   };
 }
 

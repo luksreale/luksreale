@@ -20,6 +20,7 @@ jobs:
       - run: node test/estable.mjs
       - run: node test/velocidad.mjs
       - run: node test/tema.mjs
+      - run: node test/viaje.mjs
       # Mapa de Misiones sin internet: recorte de OpenStreetMap (Protomaps) + letras e iconos del mapa.
       # Si falla, la app se compila igual y el navegador avisa que no tiene mapa.
       - name: Mapa offline de Misiones
