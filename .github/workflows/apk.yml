@@ -1,26 +1,81 @@
 name: Compilar APK
 on:
   push:
-    branches: [feat/lectura-rapida]
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  marcar-prueba:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     steps:
-      - name: Dejar apk-42 como prueba y apk-41 como la ultima
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm install --no-audit --no-fund
+      - run: node test/sim.mjs | tee sim.txt && ! grep -q "NO BLOQUEO" sim.txt
+      - run: node test/ruteo.mjs
+      - run: node test/estable.mjs
+      - run: node test/velocidad.mjs
+      - run: node test/tema.mjs
+      - run: node test/viaje.mjs
+      # Mapa de Misiones sin internet: recorte de OpenStreetMap (Protomaps) + letras e iconos del mapa.
+      # Si falla, la app se compila igual y el navegador avisa que no tiene mapa.
+      - name: Mapa offline de Misiones
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          for i in $(seq 1 80); do
-            if gh release view apk-42 --json assets --jq '.assets[].name' 2>/dev/null | grep -qx S10Diag.apk; then
-              sleep 20
-              gh release edit apk-42 --prerelease --latest=false --title "S10Diag build 42 (prueba 0.9.15)"
-              gh release edit apk-41 --latest
-              exit 0
-            fi
-            sleep 30
+          set -e
+          mkdir -p public/mapa /tmp/pm
+          URL=$(gh api repos/protomaps/go-pmtiles/releases/latest --jq '.assets[] | select(.name | test("Linux_x86_64")) | .browser_download_url' | head -1)
+          curl -sSL "$URL" | tar xz -C /tmp/pm
+          for i in $(seq 1 14); do
+            D=$(date -u -d "-$i day" +%Y%m%d)
+            if /tmp/pm/pmtiles extract "https://build.protomaps.com/$D.pmtiles" public/mapa/misiones.pmtiles --bbox=-56.2,-28.25,-53.55,-25.4 --maxzoom=14; then echo "Mapa del $D"; break; fi
           done
-          echo "apk-42 no aparecio"; exit 1
+          test -s public/mapa/misiones.pmtiles
+          ls -lh public/mapa/misiones.pmtiles
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/protomaps/basemaps-assets /tmp/ba
+          cd /tmp/ba && git sparse-checkout set "fonts/Noto Sans Regular" "fonts/Noto Sans Medium" "fonts/Noto Sans Italic" sprites/v4 && cd -
+          mkdir -p public/mapa/fonts public/mapa/sprites
+          for f in "Noto Sans Regular" "Noto Sans Medium" "Noto Sans Italic"; do mkdir -p "public/mapa/fonts/$f"; cp "/tmp/ba/fonts/$f/0-255.pbf" "/tmp/ba/fonts/$f/256-511.pbf" "/tmp/ba/fonts/$f/8192-8447.pbf" "public/mapa/fonts/$f/"; done
+          cp /tmp/ba/sprites/v4/dark* /tmp/ba/sprites/v4/light* public/mapa/sprites/
+          du -sh public/mapa
+      # Rutas de Misiones para navegar sin internet: calles de OpenStreetMap (Geofabrik) pasadas a un grafo,
+      # mas el buscador de calles y lugares. Si falla, la app se compila igual y el navegador avisa que no tiene rutas.
+      - name: Rutas offline de Misiones
+        continue-on-error: true
+        run: |
+          set -e
+          sudo apt-get install -y -qq osmium-tool >/dev/null
+          curl -sSfL -o /tmp/ar.pbf https://download.geofabrik.de/south-america/argentina-latest.osm.pbf
+          osmium extract -b -56.2,-28.25,-53.55,-25.4 /tmp/ar.pbf -o /tmp/mis.pbf --overwrite
+          osmium tags-filter /tmp/mis.pbf w/highway=motorway,trunk,primary,secondary,tertiary,unclassified,residential,living_street,motorway_link,trunk_link,primary_link,secondary_link,tertiary_link,service,road,track -o /tmp/calles.pbf --overwrite
+          osmium cat /tmp/calles.pbf -f opl,add_metadata=false -o /tmp/calles.opl --overwrite
+          osmium tags-filter /tmp/mis.pbf nwr/place=city,town,village,hamlet,suburb,neighbourhood nwr/amenity=fuel,hospital,clinic,police,pharmacy,university,school,bank,townhall,bus_station nwr/shop=supermarket,mall nwr/tourism=hotel,attraction,museum,viewpoint -o /tmp/lug.pbf --overwrite
+          osmium export /tmp/lug.pbf -f geojsonseq -o /tmp/lug.geojsonseq --overwrite
+          mkdir -p public/mapa
+          node --max-old-space-size=6144 scripts/rutas.mjs /tmp/calles.opl /tmp/lug.geojsonseq public/mapa
+          ls -lh public/mapa/rutas.bin public/mapa/lugares.json
+      - run: npx vite build && npx cap sync android
+      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Auditoria de permisos
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | tail -1)
+          $AAPT dump permissions $APK | tee perms.txt
+          # INTERNET solo para la telemetria al software de mecanica (la CSP limita el destino a mecanica.bsynk.com)
+          if grep -Eq "STORAGE|CAMERA|CONTACTS|RECORD_AUDIO|SMS|PHONE" perms.txt; then echo "PERMISO NO PERMITIDO"; exit 1; fi
+          grep -q "connect-src 'self' blob: https://mecanica.bsynk.com;" dist/index.html || { echo "CSP de red distinta de la esperada"; exit 1; }
+          cp $APK S10Diag.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: S10Diag build ${{ github.run_number }}
+          files: S10Diag.apk
+          # el QR de Flota descarga releases/latest: cada APK compilado pasa a ser el ultimo
+          prerelease: false
+          make_latest: 'true'
