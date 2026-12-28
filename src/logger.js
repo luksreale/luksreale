@@ -104,6 +104,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const TURNOS = [[0x0B, 0x49], [0x10, 0x04], [0x23, 0x49], [0x0B, 0x49], [0x10, 0x04], [0x49, 0x4A]];
 export const SLOW = [0x05, 0x42, 0x2F, 0x6A, 0x33, 0x5E];
 const CADA_NIVEL = 6; // quieta, el nivel de gasoil se pide seguido (~3 s)
+const CADA_NIVEL_MARCHA = 40; // en marcha se sigue leyendo cada ~20 s: se graba, pero no entra al filtro
+const REF5V_DID = 0x20D9, CADA_REF5V = 10, CAIDA_REF5V = 5; // referencia de 5 V del ECM (GM 2220D9), cada ~5 s
+const SIN_MOTOR_PASOS = 6, SIN_MOTOR_MS = 3000; // motor parado: solo se pregunta si arranco
 const CADA_LENTO = 3, CADA_EXTRA = 8; // cada tantos pasos: un dato lento / un PID extra o de GM
 export const CADA_MS = 500;
 const HUECO_KM_MS = 30000; // hueco maximo entre dos velocidades para sumar distancia
@@ -123,7 +126,7 @@ export class TripLogger {
     // grabacion continua: ademas, los PIDs que el ECM ofrezca y los PIDs GM (22) encontrados con
     // "Explorar". Van de a uno y cada varios pasos: no hacen falta para el tablero.
     const extra = [...extraPids(this.diag, pids).map((p) => ({ k: 'p' + p, name: pidName(p), read: () => readPidAny(this.diag, p) })),
-      ...[...new Set(this.dids || [])].map((d) => ({ k: 'd' + d, name: didName(d), read: () => readDid(this.diag, d) }))];
+      ...[...new Set([...(this.dids || []), REF5V_DID])].map((d) => ({ k: 'd' + d, name: didName(d), read: () => readDid(this.diag, d) }))];
     const cols = [...pids.map((p) => ALL[p][0]), ...extra.map((x) => x.name), 'Tension adaptador (ATRV)'];
     const t0 = Date.now();
     const trip = { id: new Date(t0).toISOString(), inicio: new Date(t0).toISOString(), pids: pids.map((p) => ALL[p][0]),
@@ -144,16 +147,22 @@ export class TripLogger {
     // velocidad y RPM: cada vez que llegan suman distancia y actualizan el velocimetro
     let lastSpeed = null, lastSpeedT = 0, ritmo = { n: 0, max: 0, desde: Date.now() };
     const fresh = {};
+    let sinMotor = 0;
     const rapidas = async () => {
       if (this.stop) return;
-      const r = await readVelRpm(this.diag), now = Date.now();
+      // con el motor parado solo se pregunta por las RPM
+      const r = sinMotor >= SIN_MOTOR_PASOS ? { 0x0C: await readAny(this.diag, 0x0C), 0x0D: null } : await readVelRpm(this.diag), now = Date.now();
       if (r[0x0D] === 255) r[0x0D] = null; // valor invalido que manda el ECM al cortar contacto
       for (const p of [0x0D, 0x0C]) {
         fresh[p] = r[p];
         if (r[p] !== null) { anotar({ [p]: r[p] }); this.onRapido(p, r[p], now); }
       }
       const v = r[0x0D];
-      this.nivel.velocidad(v);
+      const parado = !(r[0x0C] > 0) && !(v > 0);
+      if (!parado && sinMotor >= SIN_MOTOR_PASOS) this.onBitacora('MOTOR', 'arranco: vuelve la lectura completa');
+      sinMotor = parado ? sinMotor + 1 : 0;
+      if (sinMotor === SIN_MOTOR_PASOS) this.onBitacora('MOTOR', 'parado o sin respuesta: solo se consultan las RPM');
+      if (sinMotor < SIN_MOTOR_PASOS) this.nivel.velocidad(v); // en la espera no se sabe la velocidad y no se corta la parada
       if (v === null) return;
       const dt = now - lastSpeedT;
       if (lastSpeed != null && dt < HUECO_KM_MS) {
@@ -185,8 +194,20 @@ export class TripLogger {
       const ev = { t: new Date().toISOString(), seg: Math.round((Date.now() - t0) / 1000), motivo, antes: ring.slice(), despues: [] };
       trip.eventos.push(ev); pend.push(ev); this.ui(trip, motivo);
     };
+    const ref = { v: null, base: [] };
+    const leerRef = async () => {
+      const v = await readDid(this.diag, REF5V_DID);
+      ref.v = typeof v === 'number' ? v : null;
+      if (ref.v == null) return;
+      xv['d' + REF5V_DID] = ref.v;
+      if (ref.base.length < 5) { ref.base.push(ref.v); return; }
+      const base = median(ref.base);
+      if (ref.v <= base - CAIDA_REF5V) event(`Posible caida de referencia 5 V: ${didName(REF5V_DID)} ${base} -> ${ref.v} (~${(ref.v * 5 / 255).toFixed(2)} V)`);
+    };
     // lo que ve el tablero y la telemetria: el nivel de gasoil filtrado, no el que salta
-    const publicar = () => { trip.ultimo = { ...cur, baro, 0x2F: Object.values(cur).some((v) => v != null) ? this.nivel.valor() : null }; trip.velT = visto[0x0D]; this.ui(trip); };
+    // 0xC02F: nivel sin filtrar; REF5V_DID: valor crudo de la referencia. Los dos viajan al servidor.
+    const publicar = () => { const hay = Object.values(cur).some((v) => v != null);
+      trip.ultimo = { ...cur, baro, 0x2F: hay ? this.nivel.valor() : null, 0xC02F: cur[0x2F] ?? null, [REF5V_DID]: hay ? ref.v : null }; trip.velT = visto[0x0D]; this.ui(trip); };
     let fallos = 0, lowV = false, keyOff = false, paso = 0, ti = 0, si = 0, xi = 0, nextRv = 0, ultFila = 0, ultComb = Date.now();
     while (!this.stop) {
       // En segundo plano (p.ej. WhatsApp) se pausa la lectura; al volver se sigue.
@@ -202,10 +223,13 @@ export class TripLogger {
       try {
         await rapidas();
         paso++;
-        if (paso % CADA_EXTRA === 0 && extra.length) { const x = extra[xi++ % extra.length]; const v = await x.read(); if (v != null) xv[x.k] = v; }
-        else if (paso % CADA_LENTO === 0 && rotan.length) await leer(rotan[si++ % rotan.length]);
-        else if (turnos.length) for (const p of turnos[ti++ % turnos.length]) await leer(p);
-        if (paso % CADA_NIVEL === 1 && slow.includes(0x2F) && cur[0x0D] === 0) await leer(0x2F);
+        if (sinMotor < SIN_MOTOR_PASOS) {
+          if (paso % CADA_EXTRA === 0 && extra.length) { const x = extra[xi++ % extra.length]; if (x.k !== 'd' + REF5V_DID) { const v = await x.read(); if (v != null) xv[x.k] = v; } }
+          else if (paso % CADA_LENTO === 0 && rotan.length) await leer(rotan[si++ % rotan.length]);
+          else if (turnos.length) for (const p of turnos[ti++ % turnos.length]) await leer(p);
+          if (slow.includes(0x2F) && (cur[0x0D] === 0 ? paso % CADA_NIVEL === 1 : paso % CADA_NIVEL_MARCHA === 1)) await leer(0x2F);
+          if (paso % CADA_REF5V === 2 && !this.stop) await leerRef();
+        }
         if (Date.now() > nextRv && !this.stop) { nextRv = Date.now() + 10000; const v = parseFloat(String((await this.diag.e.cmd('ATRV')).join(''))); rv = Number.isFinite(v) ? v : null; }
         if (fallos) { fallos = 0; this.onLink(true); }
       } catch (e) {
@@ -245,7 +269,7 @@ export class TripLogger {
       const lh = litrosHora({ rpm: cur[0x0C], carga: cur[0x04], maf: cur[0x10], map: cur[0x0B], kmh: cur[0x0D], directo: cur[0x5E] });
       if (lh != null && now - ultComb < HUECO_KM_MS) trip.litros += lh * (now - ultComb) / 3600000;
       ultComb = now;
-      if (fresh[0x2F] != null) {
+      if (fresh[0x2F] != null && cur[0x0D] === 0) {
         const r = this.nivel.muestra(fresh[0x2F], now);
         if (r?.carga) { trip.cargas.push({ t: new Date(now).toISOString(), de: Math.round(r.carga[0]), a: Math.round(r.carga[1]) }); this.onBitacora('CARGA', `gasoil ${Math.round(r.carga[0])}% -> ${Math.round(r.carga[1])}%`); }
         if (this.nivel.confirmado() != null) this.onNivel(this.nivel.confirmado());
@@ -282,7 +306,7 @@ export class TripLogger {
         } catch {} // si fue un corte, el proximo paso reconecta
       }
       if (now - lastSave > 30000) { trip.fin = new Date().toISOString(); await flushRows(); await saveTrip(trip).catch(() => {}); lastSave = now; }
-      await sleep(Math.max(0, this.cadaMs - (Date.now() - inicio)));
+      await sleep(Math.max(0, (sinMotor < SIN_MOTOR_PASOS ? this.cadaMs : SIN_MOTOR_MS) - (Date.now() - inicio)));
     }
     // con el contacto cortado el ECM contesta "sin codigos" y testigo apagado aunque no sea asi:
     // en ese caso valen los ultimos leidos con el contacto puesto

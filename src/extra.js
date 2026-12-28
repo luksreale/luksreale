@@ -42,11 +42,13 @@ export async function readAny(diag, pid) {
 }
 
 // Velocidad (0D) y RPM (0C): juntas en un pedido si el adaptador lo acepta.
+export const DOBLE_FALLAS = 3, DOBLE_PAUSA_MS = 60000;
 export async function readVelRpm(diag) {
-  if (diag.doble) {
+  if (diag.doble && Date.now() >= (diag.dobleDesde || 0)) {
     for (const msgs of Object.values(await diag.q('010C0D' + (diag.rapido ? '1' : ''), 2500))) for (const m of msgs)
-      if (m.length >= 6 && m[0] === 0x41 && m[1] === 0x0C && m[4] === 0x0D) return { 0x0C: ((m[2] << 8) | m[3]) / 4, 0x0D: m[5] };
-    return { 0x0C: null, 0x0D: null };
+      if (m.length >= 6 && m[0] === 0x41 && m[1] === 0x0C && m[4] === 0x0D) { diag.dobleFallas = 0; return { 0x0C: ((m[2] << 8) | m[3]) / 4, 0x0D: m[5] }; }
+    // fallo: se piden por separado, y si falla seguido se deja el pedido combinado un rato
+    if ((diag.dobleFallas = (diag.dobleFallas || 0) + 1) >= DOBLE_FALLAS) { diag.dobleFallas = 0; diag.dobleDesde = Date.now() + DOBLE_PAUSA_MS; }
   }
   return { 0x0D: await readAny(diag, 0x0D), 0x0C: await readAny(diag, 0x0C) };
 }

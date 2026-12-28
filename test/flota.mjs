@@ -55,5 +55,11 @@ await t.leerVehiculo(); assert.equal(t.vehiculo().limite_velocidad, 120, 'servid
 respuesta = { status: 401, ok: false };
 await t.leerVehiculo(); assert.equal(t.vehiculo(), null, 'token dado de baja: se borra');
 t.detener();
+// pedido combinado: si falla se piden por separado, y tras 3 fallas se deja un rato
+const { readVelRpm } = await import('../src/extra.js');
+const cmds = [];
+const diag = { doble: true, rapido: false, q: async (c) => { cmds.push(c); return { '7E8': c === '010D' ? [[0x41, 0x0D, 50]] : c === '010C' ? [[0x41, 0x0C, 0x0B, 0xB8]] : [] }; } };
+for (let i = 0; i < 4; i++) assert.deepEqual(await readVelRpm(diag), { 0x0D: 50, 0x0C: 750 });
+assert.equal(cmds.filter((c) => c === '010C0D').length, 3);
 console.log('OK flota');
 process.exit(0);

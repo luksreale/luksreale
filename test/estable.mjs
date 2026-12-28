@@ -10,6 +10,7 @@ globalThis.IDBKeyRange = { bound: () => null };
 globalThis.indexedDB = { open: () => { const r = {}; setTimeout(() => { r.result = { transaction: () => { const t = { objectStore: () => store }; setTimeout(() => t.oncomplete()); return t; } }; r.onsuccess(); }); return r; } };
 
 const DATOS = { '0C': '0BB8', '0D': '46', '0B': '64', 49: '33', '4A': '19', 23: '0C80', '05': '78', '2F': '2D', 42: '3908', '04': '40', 33: '63', '2C': '20', '2D': '80', '6A': '020000B600' };
+const enviados = [];
 let lista = [], cabeceras = false, roto = false, reinicios = 0, reconexiones = 0, n = 0;
 const falla = { tarde: false, perder: false };
 const frame = (bytes) => (cabeceras ? '7E8' + (bytes.length / 2).toString(16).padStart(2, '0') : '') + bytes;
@@ -30,7 +31,7 @@ const t = {
     if (roto) throw new Error('Not connected');
     const c = v.trim(), r = contestar(c) + '\r\r>';
     if (c.startsWith('010D')) pedidosVel.push(Date.now());
-    n++;
+    n++; enviados.push(c);
     if (falla.perder && c.startsWith('01') && n % 17 === 0) return;           // pedido sin respuesta
     const demora = falla.tarde && c.startsWith('01') && n % 13 === 0 ? 2700 : falla.lento ? 250 : 5; // llega despues del plazo
     setTimeout(() => lista.push(r), demora);
@@ -46,6 +47,15 @@ const log = new TripLogger(diag, (trip) => vueltas.push({ t: Date.now(), rpm: tr
   reconnect: async () => { if (roto) { reconexiones++; if (reconexiones >= 2) roto = false; else throw new Error('sin adaptador'); } },
 });
 const fin = log.run();
+async function tramo_motor() {
+  DATOS['0C'] = '0000'; DATOS['0D'] = '00'; await esperar(6000);
+  const antes = enviados.length; await esperar(7000);
+  const quietos = enviados.slice(antes).filter((c) => (c.startsWith('01') && c !== '0101') || c.startsWith('22'));
+  console.log(`motor parado: ${quietos.length} pedidos en 7 s (${[...new Set(quietos)].join(' ')})`);
+  if (quietos.length > 6 || quietos.some((c) => !c.startsWith('010C') || c.startsWith('010C0D'))) problemas.push('con el motor parado sigue pidiendo datos');
+  DATOS['0C'] = '0BB8'; DATOS['0D'] = '46'; await esperar(6000);
+  if (vueltas.at(-1)?.rpm !== 750 || vueltas.at(-1)?.v !== 70) problemas.push('no vuelve al arrancar el motor');
+}
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 const problemas = [];
 const tramo = async (nombre, ms, hacer, revisar) => {
@@ -71,6 +81,8 @@ await tramo('respuestas tardias y perdidas', 25000, () => { falla.tarde = falla.
 falla.tarde = falla.perder = false;
 await tramo('ELM reiniciado', 20000, () => { cabeceras = false; }, (tr) => { if (tr.at(-1)?.rpm !== 750) problemas.push('no se recupera del reinicio del ELM'); });
 await tramo('corte de Bluetooth', 15000, () => { roto = true; }, (tr) => { if (tr.at(-1)?.rpm !== 750) problemas.push('no se recupera del corte'); });
+// motor parado con el contacto puesto: deja de pedir datos, y vuelve al arrancar
+await tramo_motor();
 log.stop = true; await fin;
 if (problemas.length) { console.log('FALLA', problemas); process.exit(1); }
 console.log('OK lectura estable');
