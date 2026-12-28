@@ -1,17 +1,15 @@
-// Mantenimientos: cuanto falta por fecha o por km. Los datos se cargan en Ajustes y quedan en el
-// telefono; los km avanzan solos con la velocidad que informa el OBD.
+// Mantenimientos: cuanto falta por fecha o por km. Los datos (y los km) se cargan y se llevan en la
+// web de mecanica; aca solo se calculan los avisos.
 export const ITEMS = [['seguro', 'Seguro'], ['aceite', 'Aceite'], ['filtro', 'Filtro'], ['cubiertas', 'Cubiertas']];
 const DIA = 86400e3;
 const n = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 
-// datos: { km, kmBase: odometro OBD acumulado al cargar ese km, items: { aceite: { fecha, km } } }
+// vehiculo: lo que manda la web { km, mantenimientos: { aceite: { fecha, km } } }
 // fecha y km son el PROXIMO vencimiento (lo que dice la oblea o la poliza).
-export function kmActual(datos, obdAcum) { const k = n(datos?.km); return k == null ? null : Math.round(k + Math.max(0, obdAcum - (datos.kmBase || 0))); }
-
-export function estado(datos, obdAcum, hoy = Date.now()) {
-  const km = kmActual(datos, obdAcum);
+export function estado(vehiculo, hoy = Date.now()) {
+  const km = n(vehiculo?.km);
   return ITEMS.map(([id, nombre]) => {
-    const it = datos?.items?.[id] || {}, f = [];
+    const it = vehiculo?.mantenimientos?.[id] || {}, f = [];
     let nivel = null;
     const subir = (l) => { const o = { ok: 1, warn: 2, bad: 3 }; if (!nivel || o[l] > o[nivel]) nivel = l; };
     if (it.fecha) {

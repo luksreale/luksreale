@@ -84,9 +84,15 @@ export function anomalies(s, prev, baro, cur, miss) {
   if (map != null && rpm != null && rpm > 600 && mariposa > 10 && map < 40) { miss.mapLow = (miss.mapLow || 0) + 1; if (miss.mapLow === 2) a.push(`MAP muy bajo (${map} kPa) en marcha, 2 lecturas`); } else if (map != null) miss.mapLow = 0;
   const rail = s[0x23];
   if (rail != null && rpm != null && rpm > 600 && mariposa > 10 && rail < 15000) a.push(`Presion rail baja (${rail} kPa) en marcha`);
-  if (prev && pieQuieto && mariposa > 10) for (const [p, lim] of [[0x0B, 60], [0x23, 60000]]) {
-    // solo caidas: una subida brusca de MAP/rail con el pie quieto es el turbo cargando, no una falla
-    if (s[p] != null && prev[p] != null && prev[p] - s[p] > lim) a.push(`Caida en ${ALL[p][0]} con el pie quieto: ${prev[p]} -> ${s[p]}`);
+  // solo caidas: una subida brusca de MAP/rail con el pie quieto es el turbo cargando, no una falla.
+  // La primera lectura baja queda pendiente y se avisa si la siguiente del mismo dato la repite.
+  const caidas = (miss.caidas ||= {});
+  for (const [p, lim] of [[0x0B, 60], [0x23, 60000]]) {
+    if (s[p] == null) continue;
+    const antes = caidas[p]; delete caidas[p];
+    if (!pieQuieto || mariposa <= 10) continue;
+    if (antes != null) { if (antes - s[p] > lim) a.push(`Caida en ${ALL[p][0]} con el pie quieto: ${antes} -> ${s[p]} (2 lecturas)`); }
+    else if (prev && prev[p] != null && prev[p] - s[p] > lim) caidas[p] = prev[p];
   }
   return a;
 }
@@ -97,6 +103,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // El pedal va en el mismo turno que MAP y rail: las reglas de caida comparan con el pie quieto.
 export const TURNOS = [[0x0B, 0x49], [0x10, 0x04], [0x23, 0x49], [0x0B, 0x49], [0x10, 0x04], [0x49, 0x4A]];
 export const SLOW = [0x05, 0x42, 0x2F, 0x6A, 0x33, 0x5E];
+const CADA_NIVEL = 6; // quieta, el nivel de gasoil se pide seguido (~3 s)
 const CADA_LENTO = 3, CADA_EXTRA = 8; // cada tantos pasos: un dato lento / un PID extra o de GM
 export const CADA_MS = 500;
 const HUECO_KM_MS = 30000; // hueco maximo entre dos velocidades para sumar distancia
@@ -111,6 +118,7 @@ export class TripLogger {
     const sup = supportedSet(this.diag);
     const turnos = TURNOS.map((g) => g.filter((p) => sup.has(p))).filter((g) => g.length);
     const slow = SLOW.filter((p) => sup.has(p));
+    const rotan = slow.filter((p) => p !== 0x2F); // el nivel va aparte, solo con la camioneta quieta
     const pids = [...new Set([0x0C, 0x0D, ...turnos.flat(), ...slow])].filter((p) => sup.has(p));
     // grabacion continua: ademas, los PIDs que el ECM ofrezca y los PIDs GM (22) encontrados con
     // "Explorar". Van de a uno y cada varios pasos: no hacen falta para el tablero.
@@ -195,10 +203,9 @@ export class TripLogger {
         await rapidas();
         paso++;
         if (paso % CADA_EXTRA === 0 && extra.length) { const x = extra[xi++ % extra.length]; const v = await x.read(); if (v != null) xv[x.k] = v; }
-        else if (paso % CADA_LENTO === 0 && slow.length) {
-          const p = slow[si++ % slow.length];
-          if (p !== 0x2F || cur[0x0D] === 0) await leer(p); // el nivel solo con la camioneta quieta
-        } else if (turnos.length) for (const p of turnos[ti++ % turnos.length]) await leer(p);
+        else if (paso % CADA_LENTO === 0 && rotan.length) await leer(rotan[si++ % rotan.length]);
+        else if (turnos.length) for (const p of turnos[ti++ % turnos.length]) await leer(p);
+        if (paso % CADA_NIVEL === 1 && slow.includes(0x2F) && cur[0x0D] === 0) await leer(0x2F);
         if (Date.now() > nextRv && !this.stop) { nextRv = Date.now() + 10000; const v = parseFloat(String((await this.diag.e.cmd('ATRV')).join(''))); rv = Number.isFinite(v) ? v : null; }
         if (fallos) { fallos = 0; this.onLink(true); }
       } catch (e) {

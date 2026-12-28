@@ -5,10 +5,12 @@ const KEY = 'bitacora', MAX = 1500, JUNTAR_MS = 60000;
 export function crearBitacora(store = globalThis.localStorage) {
   let lista = [];
   try { lista = JSON.parse(store.getItem(KEY)) || []; } catch {}
-  let pendiente = null;
+  let pendiente = null, oyente = null;
   const guardar = () => { pendiente = null; try { store.setItem(KEY, JSON.stringify(lista)); } catch { lista.splice(0, lista.length >> 1); } };
   return {
+    escuchar(fn) { oyente = fn; },
     anotar(que, detalle = '', t = Date.now()) {
+      oyente?.(que, detalle);
       for (let i = lista.length - 1; i >= 0 && i >= lista.length - 8; i--) {
         const x = lista[i];
         if (x.q === que && x.d === detalle && t - x.u < JUNTAR_MS) { x.n++; x.u = t; pendiente ||= setTimeout(guardar, 5000); return; }

@@ -5,14 +5,18 @@
 //
 // Muestreo tipo control de flota: en movimiento un punto cada 5 s, o antes si dobla (>= 20 grados)
 // o recorrio 100 m; detenido, uno por minuto. Frenadas y aceleraciones bruscas se detectan
-// aca con el GPS a 1 Hz y se mandan como eventos.
+// con la velocidad de la camioneta (el GPS solo si falta) y se mandan como eventos.
+
+import { crearManiobras, crearResumenFallas } from './maniobras.js';
 
 export const URL_INGEST = 'https://mecanica.bsynk.com/api/telemetria/v1/ingest'; // tambien en la CSP de index.html
+export const URL_VEHICULO = 'https://mecanica.bsynk.com/api/telemetria/v1/vehiculo';
 const TOKEN_RE = /^tlm_[A-Za-z0-9_-]{32}$/;
 const MAX_COLA = 200000;      // ~2 semanas de uso; despues se descarta lo mas viejo
 const POR_LOTE = 500;
 const CADA_MS = 10000;        // intento de envio: cada 10 s, para que el mapa del superadmin se vea en vivo
-const FRENADA = -12, ACELERACION = 9; // km/h por segundo (~3,3 y 2,5 m/s2)
+const VEHICULO_MS = 5 * 60e3; // limite, km y mantenimientos cargados en la web
+const FALLAS_MS = 60000;      // resumen de fallas de lectura
 
 // ---- cola local (IndexedDB aparte de la de viajes)
 let dbp = null;
@@ -43,11 +47,15 @@ const giro = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 -
 // PIDs del ELM327 que tienen columna propia en el servidor; el resto va en "obd"
 const PROPIOS = { 0x0C: 'rpm', 0x0D: 'vobd', 0x05: 'tmot', 0x04: 'carga', 0x2F: 'comb', 0x42: 'volt' };
 
-export function crearTelemetria({ version, onEstado = () => {} } = {}) {
+export function crearTelemetria({ version, onEstado = () => {}, onVehiculo = () => {} } = {}) {
   const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
   const st = { activa: ls.get('tlmOn') === '1', token: ls.get('tlmToken') || '', pendientes: 0, ultimoEnvio: Number(ls.get('tlmUlt')) || null,
     error: null, enviando: false, esperaHasta: 0, reintentos: 0 };
-  let motor = null, motorT = 0, ultPunto = null, ultGps = null, ultBrusco = 0, milPrev = null, obdSinGps = 0, avisoT = 0;
+  let motor = null, motorT = 0, ultPunto = null, ultGps = null, milPrev = null, obdSinGps = 0, avisoT = 0;
+  const maniobras = crearManiobras(), fallas = crearResumenFallas();
+  let fallasT = Date.now(), vehiculoT = 0;
+  // lo ultimo que dijo la web, para mostrarlo tambien sin senal
+  let vehiculo = (() => { try { return JSON.parse(ls.get('vehiculoWeb')); } catch { return null; } })();
   // codigos conocidos entre viajes: al conectar solo se avisan los que cambiaron desde la ultima vez
   let dtcPrev = (() => { try { const v = JSON.parse(ls.get('tlmDtc')); return Array.isArray(v) ? new Set(v) : null; } catch { return null; } })();
 
@@ -96,17 +104,45 @@ export function crearTelemetria({ version, onEstado = () => {} } = {}) {
     return p;
   }
 
+  function maniobra(e, pos) {
+    if (e) encolar('e', { ...e, ...(pos ? { lat: pos.lat, lon: pos.lon } : {}) });
+  }
+  // velocidad de la camioneta, en cada lectura
+  function velocidad(kmh, ts = Date.now()) {
+    if (st.activa) maniobra(maniobras.obd(kmh, ts), ultGps && ts - ultGps.ts < 15000 ? ultGps : null);
+  }
+
+  // fallas de lectura y cortes: se mandan resumidos para verlos sin el telefono
+  function registro(que, detalle) { if (st.activa) fallas.anotar(que, detalle); }
+  function volcarFallas() {
+    fallasT = Date.now();
+    fallas.vaciar().forEach((x, i) => encolar('e', { t: fallasT + i, tipo: 'registro', codigo: x.codigo, det: x.det }));
+  }
+
+  function guardarVehiculo(v) {
+    vehiculo = v; ls.set('vehiculoWeb', JSON.stringify(v)); onVehiculo(v);
+  }
+  async function leerVehiculo() {
+    if (!st.activa || !TOKEN_RE.test(st.token)) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    vehiculoT = Date.now();
+    const token = st.token, ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const r = await fetch(`${URL_VEHICULO}?equipo=${encodeURIComponent(equipo)}`, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', headers: { Authorization: `Bearer ${token}` } });
+      if (token !== st.token) return;
+      if (r.status === 401 || r.status === 409) return guardarVehiculo(null);
+      const j = r.ok ? await r.json() : null;
+      if (j?.ok) guardarVehiculo({ nombre: j.nombre, patente: j.patente, limite_velocidad: j.limite_velocidad, km: j.km, mantenimientos: j.mantenimientos || {}, leido: Date.now() });
+    } catch {} finally { clearTimeout(to); } // sin senal: queda lo ultimo leido
+  }
+
   // posicion del GPS de la tablet (cada fix, ~1 por segundo)
   function posicion(c, ts = Date.now()) {
     if (!st.activa || !c || !Number.isFinite(c.latitude)) return;
     const vel = c.speed != null && c.speed >= 0 ? c.speed * 3.6 : null;
     const g = { lat: c.latitude, lon: c.longitude, vel, rumbo: c.heading != null && !Number.isNaN(c.heading) && (vel ?? 0) > 3 ? c.heading : null, prec: c.accuracy, alt: c.altitude, ts };
-    // maniobras bruscas: fixes seguidos (<= 2 s) con buena precision
-    if (ultGps && vel != null && ultGps.vel != null && (c.accuracy ?? 99) < 25 && ts - ultGps.ts > 0 && ts - ultGps.ts <= 2000 && ts - ultBrusco > 10000) {
-      const a = (vel - ultGps.vel) / ((ts - ultGps.ts) / 1000);
-      if (a <= FRENADA && ultGps.vel > 20) { ultBrusco = ts; encolar('e', { t: ts, tipo: 'frenada_brusca', det: `${Math.round(ultGps.vel)} a ${Math.round(vel)} km/h (${a.toFixed(1)} km/h por segundo)`, lat: g.lat, lon: g.lon }); }
-      else if (a >= ACELERACION) { ultBrusco = ts; encolar('e', { t: ts, tipo: 'aceleracion_brusca', det: `${Math.round(ultGps.vel)} a ${Math.round(vel)} km/h (${a.toFixed(1)} km/h por segundo)`, lat: g.lat, lon: g.lon }); }
-    }
+    // maniobras bruscas: solo si falta la velocidad de la camioneta (ver maniobras.js)
+    maniobra(maniobras.gps(vel, c.accuracy, ts), g);
     ultGps = g;
     if ((c.accuracy ?? 0) > 150) return; // fix muy malo: no se guarda como punto
     const mov = (vel ?? 0) >= 5;
@@ -144,7 +180,7 @@ export function crearTelemetria({ version, onEstado = () => {} } = {}) {
     if (typeof mil === 'boolean' && mil !== milPrev) { if (milPrev !== null || mil) encolar('e', { t: ts, tipo: mil ? 'mil_on' : 'mil_off', ...pos }); milPrev = mil; }
     if (motivo && !/^Codigos cambiaron|^Testigo MIL/.test(motivo)) encolar('e', { t: ts, tipo: 'anomalia', det: String(motivo).slice(0, 480), ...pos });
   }
-  function finViaje() { milPrev = null; motor = null; }
+  function finViaje() { milPrev = null; motor = null; volcarFallas(); }
 
   // ---- envio
   async function armarLote() {
@@ -214,17 +250,26 @@ export function crearTelemetria({ version, onEstado = () => {} } = {}) {
     } finally { st.enviando = false; await contar(); }
   }
 
-  const timer = setInterval(() => enviar(), CADA_MS);
-  if (typeof window !== 'undefined') window.addEventListener('online', () => { st.esperaHasta = 0; enviar(); });
+  const timer = setInterval(() => {
+    if (Date.now() - fallasT >= FALLAS_MS) volcarFallas();
+    if (Date.now() - vehiculoT >= VEHICULO_MS) leerVehiculo();
+    enviar();
+  }, CADA_MS);
+  if (typeof window !== 'undefined') window.addEventListener('online', () => { st.esperaHasta = 0; enviar(); leerVehiculo(); });
   contar();
+  leerVehiculo();
 
   return {
-    posicion, obd, finViaje, enviar: () => enviar(true),
+    posicion, obd, velocidad, registro, finViaje, leerVehiculo, vehiculo: () => vehiculo, enviar: () => enviar(true),
     configurar({ activa, token } = {}) {
-      if (token !== undefined) { st.token = String(token).trim(); ls.set('tlmToken', st.token); st.error = null; st.esperaHasta = 0; }
+      if (token !== undefined) {
+        const nuevo = String(token).trim();
+        if (nuevo !== st.token) guardarVehiculo(null); // el dato guardado era de otro movil
+        st.token = nuevo; ls.set('tlmToken', st.token); st.error = null; st.esperaHasta = 0;
+      }
       if (activa !== undefined) { st.activa = !!activa; ls.set('tlmOn', st.activa ? '1' : '0'); }
       if (st.activa && st.token && !TOKEN_RE.test(st.token)) st.error = 'El token no tiene el formato correcto (empieza con tlm_)';
-      avisar(); if (st.activa) enviar(true);
+      avisar(); if (st.activa) { enviar(true); leerVehiculo(); }
     },
     estado: () => ({ ...st }),
     detener() { clearInterval(timer); },

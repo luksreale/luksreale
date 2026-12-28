@@ -1,7 +1,7 @@
 // Gasoil filtrado, consumo, mantenimientos y bitacora.
 import assert from 'node:assert/strict';
 import { crearNivel, litrosHora, consumoReciente } from '../src/combustible.js';
-import { estado, kmActual } from '../src/mantenimiento.js';
+import { estado } from '../src/mantenimiento.js';
 import { crearBitacora } from '../src/bitacora.js';
 
 const parado = (n, pct, desde, ms = 200000, ruido = 0) => { let r = null; for (let t = 0; t <= ms; t += 3000) r = n.muestra(pct + (t % 6000 ? ruido : -ruido), desde + t) || r; return r; };
@@ -28,14 +28,25 @@ assert.equal(litrosHora({ rpm: 0, carga: 0 }), 0);
 assert.equal(consumoReciente([{ inicio: new Date().toISOString(), km: 100, litros: 9 }]), 9);
 assert.equal(consumoReciente([{ inicio: new Date().toISOString(), km: 5, litros: 1 }]), null);
 
-const datos = { km: '100000', kmBase: 10, items: { aceite: { km: '100500' }, seguro: { fecha: '2026-01-01' } } };
-assert.equal(kmActual(datos, 60), 100050);
-const e = estado(datos, 60, Date.parse('2026-01-11T12:00:00'));
+const vehiculo = { km: 100050, mantenimientos: { aceite: { km: 100500 }, seguro: { fecha: '2026-01-01' } } };
+const e = estado(vehiculo, Date.parse('2026-01-11T12:00:00'));
 assert.equal(e.find((x) => x.id === 'aceite').texto, '450 km');
 assert.equal(e.find((x) => x.id === 'aceite').nivel, 'warn');
 assert.equal(e.find((x) => x.id === 'seguro').nivel, 'bad');
 assert.equal(e.find((x) => x.id === 'filtro').texto, 'sin cargar');
+assert.ok(estado(null).every((x) => x.texto === 'sin cargar'));
 
+// gasoil: valor provisorio a los pocos segundos; una lectura perdida de velocidad no corta la parada
+const g = crearNivel();
+g.velocidad(0); for (let t = 0; t <= 12000; t += 3000) g.muestra(40, t);
+assert.equal(g.valor(), 40, 'provisorio');
+assert.equal(g.confirmado(), null);
+g.velocidad(30); assert.equal(g.valor(), 40, 'en marcha se conserva');
+g.velocidad(0); for (let t = 0; t <= 150000; t += 3000) { g.velocidad(t % 15000 ? 0 : null); g.muestra(60, 1e6 + t); }
+assert.equal(g.confirmado(), 60, 'lecturas perdidas sueltas no reinician');
+const h = crearNivel();
+h.velocidad(0); for (let t = 0; t <= 150000; t += 3000) { if (t % 30000 === 15000) for (let i = 0; i < 6; i++) h.velocidad(null); h.muestra(60, t); }
+assert.equal(h.confirmado(), null, 'sin velocidad por varios segundos no se da por quieta');
 const mem = {}; const b = crearBitacora({ getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } });
 b.anotar('ELM 010D', 'NO DATA', 1000); b.anotar('ELM 010D', 'NO DATA', 2000); b.anotar('CORTE', 'x', 3000); b.guardar();
 assert.equal(b.lista().length, 2); assert.equal(b.lista()[0].n, 2);

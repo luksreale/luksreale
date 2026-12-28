@@ -93,10 +93,9 @@
 
   <section id="auto" class="card">
     <div class="sec-h"><svg viewBox="0 0 24 24"><path d="M4 18a9 9 0 1 1 16 0"/><path d="M12 14l4-4.5"/></svg><h3>Velocidad y mantenimientos</h3></div>
-    <div class="field"><label for="limite">Límite de velocidad (el velocímetro cambia de color cerca)</label><div class="inp-u"><input id="limite" type="number" min="20" max="250" inputmode="numeric"><span>km/h</span></div></div>
-    <div class="field"><label for="mantKm">Kilometraje que marca el tablero hoy</label><div class="inp-u"><input id="mantKm" type="number" min="0" inputmode="numeric"><span>km</span></div></div>
-    <div id="mantItems"></div>
-    <div class="row"><button id="bMant" class="btn primary">Guardar mantenimientos</button></div>
+    <p id="webInfo" class="note"></p>
+    <div id="webMant"></div>
+    <p class="note">Se cargan en mecanica.bsynk.com, en Flota → Ajustes del vehículo. Acá solo se muestran.</p>
   </section>
 
   <section id="trips" class="card">

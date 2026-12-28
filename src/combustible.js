@@ -4,7 +4,9 @@
 // promedian varios minutos. Una carga solo cuenta si el promedio sube mas de CARGA % estando parada.
 export const QUIETO_MS = 20000;   // al frenar se espera a que el gasoil se calme
 export const PROMEDIO_MS = 120000; // lo minimo que hay que estar parado para dar por buena la medicion
+export const PROVISORIO_MS = 5000; // a los pocos segundos ya se muestra un valor, sin confirmar
 const VENTANA_MS = 600000, MIN_MUESTRAS = 6, CARGA = 5;
+const NULOS = 6; // lecturas de velocidad perdidas seguidas (~3 s) para dejar de darla por quieta
 
 const promedio = (a) => { // sin el 20 % mas alto y mas bajo
   const b = [...a].sort((x, y) => x - y), k = Math.floor(b.length * 0.2), c = b.slice(k, b.length - k);
@@ -14,14 +16,23 @@ const promedio = (a) => { // sin el 20 % mas alto y mas bajo
 export function crearNivel(guardado = null) {
   let nivel = Number.isFinite(guardado) ? guardado : null;
   let desde = null, m = [], base = nivel, cargado = false;
-  const cortar = () => { desde = null; m = []; base = nivel; cargado = false; };
+  let provisorio = null, pm = [], nulos = 0;
+  const cortar = () => { desde = null; m = []; pm = []; base = nivel; cargado = false; };
   return {
-    // kmh null = no se sabe si esta quieta: no se mide
-    velocidad(kmh) { if (kmh == null || kmh > 0) cortar(); },
+    // una lectura perdida no corta la parada; varias seguidas si (no se sabe si esta quieta)
+    velocidad(kmh) {
+      if (kmh == null) { if (++nulos >= NULOS) cortar(); return; }
+      nulos = 0;
+      if (kmh > 0) cortar();
+    },
     // devuelve { carga: [antes, despues] } la vez que detecta una carga
     muestra(pct, t) {
       if (pct == null) return null;
       if (desde == null) { desde = t; base = nivel; }
+      if (t - desde >= PROVISORIO_MS) { // mediana de las ultimas, para lo que se muestra mientras tanto
+        pm.push(pct); if (pm.length > 9) pm.shift();
+        provisorio = [...pm].sort((a, b) => a - b)[Math.floor(pm.length / 2)];
+      }
       if (t - desde < QUIETO_MS) return null;
       m.push([t, pct]);
       while (m.length && t - m[0][0] > VENTANA_MS) m.shift();
@@ -33,8 +44,8 @@ export function crearNivel(guardado = null) {
       else nivel = base + (p - base) * 0.2; // subida chica: ruido o pendiente, se corrige de a poco
       return carga ? { carga } : null;
     },
-    // nivel confirmado; si todavia no hubo ninguna parada larga, lo que se va leyendo parado
-    valor() { return nivel != null ? Math.round(nivel * 10) / 10 : m.length >= 3 ? Math.round(promedio(m.map((x) => x[1]))) : null; },
+    // nivel confirmado; si todavia no hubo una parada larga, el provisorio de la ultima parada
+    valor() { const v = nivel ?? provisorio; return v != null ? Math.round(v * 10) / 10 : null; },
     confirmado: () => nivel,
   };
 }

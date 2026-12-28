@@ -5,7 +5,7 @@ import { esc, deviceItem, vehicleCard, renderReport, renderSimple } from './ui.j
 import { TripLogger, listTrips, clearTrips, tripsText, tripsCsv, analyzeGm, fuelSummary } from './logger.js';
 import { crearNivel } from './combustible.js';
 import { crearBitacora } from './bitacora.js';
-import { ITEMS, estado as estadoMant, kmActual } from './mantenimiento.js';
+import { estado as estadoMant } from './mantenimiento.js';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { createTablero } from './tablero.js';
@@ -18,7 +18,7 @@ import fotoS10Atras from './assets/s10-atras.png';
 import './tablero.css';
 import { ALL, readAny, extraSnapshot, gmModules, addressingTest, scanDids, DID_RANGES, rangeKey, didHint, fixFuelInReport, ref5vHints, supportedSet, LIVE_5V, LIVE_GENERAL } from './extra.js';
 
-const VERSION = '0.9.15';
+const VERSION = '0.9.16';
 const BT = registerPlugin('BluetoothSerial'); // ELM327 Bluetooth clasico (SPP)
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -351,27 +351,19 @@ function fuelNow(t) {
   return { l100: f.l100, viaje: t.km >= 2 && t.litros > 0 ? t.litros / t.km * 100 : null };
 }
 
-// ---- Gasoil filtrado, limite de velocidad y mantenimientos (todo queda en el telefono)
+// ---- Gasoil filtrado (queda en el telefono); limite de velocidad y mantenimientos (se cargan en la web)
 const num = (k) => { const v = parseFloat(store.get(k)); return Number.isFinite(v) ? v : null; };
 const nivel = crearNivel(num('nivel'));
-const limite = () => num('limite') || 120;
-const odo = () => num('odoObd') || 0;
-const mant = () => { try { return JSON.parse(store.get('mant')) || {}; } catch { return {}; } };
-function sumarKm(km) { store.set('odoObd', String(odo() + km)); }
-function mantenimiento() { const d = mant(); return { km: kmActual(d, odo()), items: estadoMant(d, odo()) }; }
-{
-  $('limite').value = limite();
-  $('limite').onchange = () => { const v = parseFloat($('limite').value); if (v >= 20 && v <= 250) store.set('limite', String(v)); $('limite').value = limite(); };
-  const d = mant();
-  $('mantKm').value = kmActual(d, odo()) ?? '';
-  $('mantItems').innerHTML = ITEMS.map(([id, n]) => `<div class="mant"><b>${n}</b><label>Vence el<input type="date" id="mf_${id}" value="${esc(d.items?.[id]?.fecha || '')}"></label><label>o a los km<input type="number" inputmode="numeric" id="mk_${id}" value="${esc(d.items?.[id]?.km || '')}"></label></div>`).join('');
-  $('bMant').onclick = () => {
-    store.set('mant', JSON.stringify({ km: $('mantKm').value, kmBase: odo(), items: Object.fromEntries(ITEMS.map(([id]) => [id, { fecha: $('mf_' + id).value, km: $('mk_' + id).value }])) }));
-    tb.pintarMant(); prog('Mantenimientos guardados.');
-  };
+const limite = () => tlm.vehiculo()?.limite_velocidad ?? null;
+function mantenimiento() { const v = tlm.vehiculo(); return { km: v?.km ?? null, items: estadoMant(v), sinDatos: !v }; }
+function pintarWeb(v) {
+  $('webInfo').textContent = !v ? 'Sin datos de la web todavía: activá la telemetría y conectate a internet.'
+    : `${v.nombre}${v.patente ? ' · ' + v.patente : ''} · límite ${v.limite_velocidad} km/h${v.km != null ? ` · ${v.km.toLocaleString('es-AR')} km` : ''}`;
+  $('webMant').innerHTML = !v ? '' : estadoMant(v).map((x) => `<div class="webm ${x.nivel || ''}"><b>${x.nombre}</b><span>${esc(x.texto)}</span></div>`).join('');
+  tb?.pintarMant();
 }
-// ---- Telemetria al software de mecanica (opcional, apagada hasta cargar el token)
-const tlm = crearTelemetria({ version: VERSION, onEstado: pintarTlm });
+const tlm = crearTelemetria({ version: VERSION, onEstado: pintarTlm, onVehiculo: (v) => pintarWeb(v) });
+bitacora.escuchar((q, d) => tlm.registro(q, d));
 function pintarTlm(s) {
   const el = $('tlmSt'); if (!el) return;
   const ult = s.ultimoEnvio ? new Date(s.ultimoEnvio).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : 'nunca';
@@ -404,6 +396,7 @@ CapApp.getLaunchUrl().then((r) => vincular(r?.url)).catch(() => {});
 
 // La app abre directo en el tablero (en cero hasta conectar). El engranaje abre la conexion y los ajustes.
 let tb = null;
+pintarWeb(tlm.vehiculo());
 const abrirAjustes = (on) => { $('cfg').hidden = !on; };
 iniciarTema();
 $('tema').value = modoTema();
@@ -426,9 +419,9 @@ async function startTrip() {
   await refreshTrips();
   tb.setGrabando(true);
   trip = new TripLogger(diag, (t, ev) => { tb.update(t, ev); tlm.obd(t, ev); }, { dids: savedDids().filter((d) => d.bytes <= 4 && parseInt(d.did, 16) >= 0x100).map((d) => parseInt(d.did, 16)), version: VERSION,
-    nivel, onNivel: (v) => store.set('nivel', String(v)), onKm: sumarKm, onBitacora: (q, d) => bitacora.anotar(q, d),
+    nivel, onNivel: (v) => store.set('nivel', String(v)), onBitacora: (q, d) => bitacora.anotar(q, d),
     reconnect: () => link?.reconnect(),
-    onRapido: (p, v, t) => tb.rapido(p, v, t),
+    onRapido: (p, v, t) => { tb.rapido(p, v, t); if (p === 0x0D) tlm.velocidad(v, t); },
     onLink: (ok) => { if (!link) return; setStatus(ok ? 'Conectado' : 'Reconectando'); tb.setLink(ok ? 'ELM327' : 'Reconectando…', ok); prog(ok ? 'Conexión recuperada.' : 'Se cortó la conexión con el adaptador. Reintentando solo…'); } });
   $('bStop').onclick = () => { stopLive = true; if (trip) trip.stop = true; };
   prog('Grabando viaje: dejá la app abierta, en pantalla y con cargador. Tocá Detener al llegar.');

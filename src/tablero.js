@@ -272,13 +272,14 @@ export function createTablero(root, opts = {}) {
   const TOPE = 180;
   let arcoAntes = '';
   function pintarArco(v) {
-    const lim = (opts.limite && opts.limite()) || 120;
-    const p = clamp(v / TOPE, 0, 1) * 100, nivel = v > lim ? 'bad' : v >= lim * 0.9 ? 'warn' : '';
+    const lim = (opts.limite && opts.limite()) || null; // lo define la web; sin dato no se marca
+    const p = clamp(v / TOPE, 0, 1) * 100, nivel = !lim ? '' : v > lim ? 'bad' : v >= lim * 0.9 ? 'warn' : '';
     const clave = `${p.toFixed(1)}${nivel}${lim}`;
     if (clave === arcoAntes) return;
     arcoAntes = clave;
     $('tb_arc').style.strokeDasharray = `${p} 100`;
     root.querySelector('.tb-speed').dataset.nivel = nivel;
+    if (!lim) return $('tb_lim').setAttribute('d', '');
     const a = Math.PI * (1 - clamp(lim / TOPE, 0, 1)), pt = (r) => `${(100 + r * Math.cos(a)).toFixed(1)} ${(108 - r * Math.sin(a)).toFixed(1)}`;
     $('tb_lim').setAttribute('d', `M${pt(78)}L${pt(96)}`);
   }
@@ -288,7 +289,7 @@ export function createTablero(root, opts = {}) {
     const m = opts.mant && opts.mant();
     if (!m) return;
     $('tb_mant').innerHTML = `<h3>Mantenimientos${m.km != null ? ` <span>${fmt(m.km)} km</span>` : ''}</h3>`
-      + m.items.map((x) => `<div class="tb-a ${x.nivel || 'nada'}"><i></i><b>${x.nombre}</b>${esc(x.texto)}</div>`).join('');
+      + (m.sinDatos ? '<div class="tb-a nada"><i></i><b>Sin datos</b>se cargan en la web</div>' : m.items.map((x) => `<div class="tb-a ${x.nivel || 'nada'}"><i></i><b>${x.nombre}</b>${esc(x.texto)}</div>`).join(''));
   }
   pintarMant(); const mt = setInterval(pintarMant, 30000);
 
